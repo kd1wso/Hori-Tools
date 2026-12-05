@@ -24,7 +24,7 @@ jobs:
           gradle-version: '8.13'
       - name: Install native and Android toolchains
         run: |
-          sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358'
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358'
           rustup show
       - name: Rust format, lint and tests
         working-directory: native
@@ -41,7 +41,7 @@ jobs:
           mkdir -p ../core/nativebridge/src/main/jniLibs/arm64-v8a
           cp target/aarch64-linux-android/release/libhori_jni.so ../core/nativebridge/src/main/jniLibs/arm64-v8a/
       - name: Android build and checks
-        run: gradle :app:assembleDebug :app:testDebugUnitTest :app:lintDebug --stacktrace
+        run: ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug --stacktrace
       - name: Verify packaged native library
         run: unzip -l app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libhori_jni.so'
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
