@@ -13,11 +13,16 @@ The foundation includes Compose entry, model/domain/data/nativebridge modules, R
 1. Foundation: hosted build milestone verified; full application workflow remains pending.
 2. Conversion engine: initial implementation verified in the milestone above. Three routes: text.html, json.pretty, json.minify. Includes byte limits, cancellation, safe temporary output, no-overwrite publication and readback validation. JSON retains numeric tokens/object ordering and rejects duplicate keys. Full-buffer processing is bounded to 64 MiB; this is not a total heap cap or general streaming engine.
 3. JNI bridge: integrated and emulator-tested in the milestone above; user-facing conversion workflow pending.
-4. Document subsystem: implementation in progress on development/stage4-documents; integration and hosted verification pending.
-5. Image subsystem: implementation in progress on development/stage5-images; integration and hosted verification pending.
+4. Document subsystem: 27 implemented routes integrated on development/stages4-5. Text/Markdown/HTML/RTF, DOCX/ODT structural text conversion, PDF text/HTML/pages/metadata and XLSX/ODS exports. Document settings and fidelity warnings pass through Kotlin/JNI. Full stage remains partial: PDF raster/OCR, DOC migration, presentations, image preservation, full layout and Unicode PDF fonts are unavailable. See STAGE4_DOCUMENTS.md.
+5. Image subsystem: 25 file-engine routes integrated with Kotlin settings, warnings and codec capability metadata. Rust APIs also expose batch conversion, image inspection and GIF frame extraction. Full stage remains partial: HEIC/HEIF codecs, AVIF decoding, ICC/high-bit-depth preservation and advanced SVG are unavailable. Multi-output/batch Android workflow is pending. See IMAGES.md.
 6-10. Audio/video/archive/structured data/specialized coverage: pending. The initial JSON routes do not satisfy Stage 9.
 11-13. Full file workflow, queue/history UI and design system: pending; history storage and metadata infrastructure exist.
 14. Comprehensive security/performance/device QA: pending.
 15. Release infrastructure: pending; debug CI exists with pinned Actions and artifact validation. No signed release or release workflow yet.
 
 A successful foundation APK is not a completed converter application. Only report a conversion pair as tested after its hosted checks pass. Every newly integrated change requires fresh validation. Conversion capability documentation must distinguish implemented operations, fidelity limits and unavailable engines/codecs.
+## Stage 4-5 integration evidence
+
+[Hosted preparation run 47552039668](https://github.com/kd1wso/Hori-Tools/actions/runs/47552039668) passed formatting, strict workspace/all-targets Clippy and 46 tests: 13 document, 14 engine, 3 image route, 13 image subsystem and 3 JNI handle tests. Document fixtures traverse the file engine including deterministic readback validation; image route tests exercise all 25 advertised routes, including AVIF encode/replay. Fixtures are actual generated format containers, not a third-party conformance corpus. Integrated Android validation and final HTML regression validation remain pending. Later commits require their own final CI evidence.
+
+Resource limitations: file-size and image limits are not a hard process memory ceiling. PDF decompression through lopdf is not fully bounded; cancellation cannot interrupt a synchronous parser/codec call. This milestone is not a hostile-document security certification or a completed end-user converter UI.
