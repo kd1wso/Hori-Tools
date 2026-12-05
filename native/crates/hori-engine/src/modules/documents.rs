@@ -311,86 +311,71 @@ fn blocks_html(blocks: &[Block]) -> String {
 }
 fn html_blocks(source: &str, warnings: &mut Vec<String>) -> Result<Vec<Block>, EngineError> {
     use scraper::{ElementRef, Html, Selector};
-    let document = Html::parse_document(source);
-    let selector = Selector::parse("h1,h2,h3,h4,h5,h6,p,pre,ul,ol,table").map_err(parse_error)?;
-    let mut blocks = Vec::new();
-    for el in document.select(&selector) {
-        if el.ancestors().filter_map(ElementRef::wrap).any(|p| {
-            matches!(
-                p.value().name(),
-                "ul" | "ol" | "table" | "p" | "pre" | "script" | "style"
-            )
-        }) {
-            continue;
+    fn inert_text(element: ElementRef<'_>) -> String {
+        let mut value = String::new();
+        for node in element.descendants() {
+            if node.ancestors().filter_map(ElementRef::wrap).any(|p| matches!(p.value().name(), "script" | "style" | "noscript" | "template")) {
+                continue;
+            }
+            if let Some(text) = node.value().as_text() { value.push_str(text); }
+            if ElementRef::wrap(node).is_some_and(|e| e.value().name() == "br") { value.push('\n'); }
         }
-        let text = |e: ElementRef<'_>| {
-            let mut value = String::new();
-            for node in e.descendants() {
-                if node
-                    .ancestors()
-                    .filter_map(ElementRef::wrap)
-                    .any(|p| matches!(p.value().name(), "script" | "style" | "noscript"))
-                {
-                    continue;
-                }
-                if let Some(t) = node.value().as_text() {
-                    value.push_str(t);
-                }
-                if let Some(element) = ElementRef::wrap(node) {
-                    if element.value().name() == "br" {
-                        value.push('\n');
-                    }
-                }
-            }
-            value
-        };
-        match el.value().name() {
-            "table" => {
-                let rows = Selector::parse("tr").map_err(parse_error)?;
-                let cells = Selector::parse("th,td").map_err(parse_error)?;
-                blocks.push(Block::Table(
-                    el.select(&rows)
-                        .map(|r| r.select(&cells).map(text).collect())
-                        .collect(),
-                ));
-            }
-            "ul" | "ol" => {
-                let selector = Selector::parse("li").map_err(parse_error)?;
-                blocks.push(Block::List(el.select(&selector).map(text).collect()));
-            }
-            n if n.starts_with('h') => {
-                blocks.push(Block::Heading(n.as_bytes()[1] - b'0', text(el)))
-            }
-            _ => blocks.push(Block::Paragraph(text(el))),
-        }
+        value
     }
-    if blocks.is_empty() {
-        let body = Selector::parse("body").map_err(parse_error)?;
-        if let Some(el) = document.select(&body).next() {
-            let mut value = String::new();
-            for node in el.descendants() {
-                if let Some(element) = ElementRef::wrap(node) {
-                    if element.value().name() == "br" {
-                        value.push('\n');
-                    }
-                }
-                if let Some(t) = node.value().as_text() {
-                    if !node
-                        .ancestors()
-                        .filter_map(ElementRef::wrap)
-                        .any(|p| matches!(p.value().name(), "script" | "style" | "noscript"))
-                    {
-                        value.push_str(t);
-                    }
-                }
+    fn flush(blocks: &mut Vec<Block>, pending: &mut String) {
+        if pending.chars().any(|c| !c.is_whitespace()) {
+            blocks.push(Block::Paragraph(std::mem::take(pending)));
+        } else { pending.clear(); }
+    }
+    fn visit(element: ElementRef<'_>, blocks: &mut Vec<Block>, pending: &mut String, depth: usize) -> Result<(), EngineError> {
+        if depth > 256 { return Err(invalid("HTML nesting limit exceeded")); }
+        for node in element.children() {
+            if let Some(text) = node.value().as_text() { pending.push_str(text); continue; }
+            let Some(child) = ElementRef::wrap(node) else { continue; };
+            let name = child.value().name();
+            match name {
+                "script" | "style" | "noscript" | "template" | "head" => {},
+                "br" => pending.push('\n'),
+                "p" | "pre" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+                    flush(blocks, pending);
+                    let text = inert_text(child);
+                    if name.starts_with('h') { blocks.push(Block::Heading(name.as_bytes()[1] - b'0', text)); }
+                    else { blocks.push(Block::Paragraph(text)); }
+                },
+                "ul" | "ol" => {
+                    flush(blocks, pending);
+                    let selector = Selector::parse("li").map_err(parse_error)?;
+                    // Each top-level item's text includes its nested list once.
+                    let items = child.select(&selector).filter(|item| !item.ancestors().filter_map(ElementRef::wrap).take_while(|p| p.id() != child.id()).any(|p| p.value().name() == "li")).map(inert_text).collect();
+                    blocks.push(Block::List(items));
+                },
+                "table" => {
+                    flush(blocks, pending);
+                    let rows = Selector::parse("tr").map_err(parse_error)?;
+                    let cells = Selector::parse("th,td").map_err(parse_error)?;
+                    blocks.push(Block::Table(child.select(&rows).map(|row| row.select(&cells).map(inert_text).collect()).collect()));
+                },
+                "div" | "section" | "article" | "header" | "footer" | "main" | "aside" | "blockquote" | "address" | "nav" | "dl" | "dt" | "dd" => {
+                    flush(blocks, pending);
+                    visit(child, blocks, pending, depth + 1)?;
+                    flush(blocks, pending);
+                },
+                _ => visit(child, blocks, pending, depth + 1)?,
             }
-            blocks.push(Block::Paragraph(value));
         }
+        Ok(())
+    }
+    let document = Html::parse_document(source);
+    let body = Selector::parse("body").map_err(parse_error)?;
+    let mut blocks = Vec::new();
+    let mut pending = String::new();
+    if let Some(element) = document.select(&body).next() {
+        visit(element, &mut blocks, &mut pending, 0)?;
+        flush(&mut blocks, &mut pending);
     }
     warnings.push("HTML/Markdown is simplified to headings, paragraphs, flat lists and tables; inline styles, links, images, CSS, scripts and nested numbering are not preserved. External resources are never fetched.".into());
     Ok(blocks)
-}
-fn package_file(input: &[u8], name: &str) -> Result<String, EngineError> {
+}fn package_file(input: &[u8], name: &str) -> Result<String, EngineError> {
     if input.starts_with(&[0xd0, 0xcf, 0x11, 0xe0]) {
         return Err(unsupported(
             "Legacy or encrypted Office container requires an unavailable engine/password",

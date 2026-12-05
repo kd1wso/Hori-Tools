@@ -317,3 +317,28 @@ fn spreadsheet_sparse_allocation_is_rejected() {
         ErrorCode::InvalidInput
     );
 }
+#[test]
+fn html_mixed_direct_and_block_text_keeps_order() {
+    let input = b"Before <em>inline</em><p>Paragraph <span>text</span><script>badScript</script><style>badStyle</style></p>Between<div>Wrapper <b>bold</b><h2>Heading</h2>Tail</div>After<br>End";
+    let text = String::from_utf8(convert("html.text", input)).unwrap();
+    assert_eq!(text, "Before inline\nParagraph text\nBetween\nWrapper bold\nHeading\nTail\nAfter\nEnd\n");
+    let pdf = convert("html.pdf", input);
+    let extracted = String::from_utf8(convert("pdf.text", &pdf)).unwrap();
+    for expected in ["Before", "Paragraph", "Between", "Wrapper", "Heading", "Tail", "After", "End"] { assert!(extracted.contains(expected), "Missing {expected}"); }
+    assert!(!extracted.contains("badScript"));
+    assert!(!extracted.contains("badStyle"));
+}
+#[test]
+fn markdown_raw_html_keeps_mixed_text_and_inert_content() {
+    let input = b"# Title\n\n<div>Before <em>inline</em><p>Block<script>badScript</script><style>badStyle</style></p>After</div>\n";
+    let html = String::from_utf8(convert("markdown.html", input)).unwrap();
+    assert!(html.contains("<h1>Title</h1>"));
+    assert!(html.contains("<p>Before inline</p>"));
+    assert!(html.contains("<p>Block</p>"));
+    assert!(html.contains("<p>After</p>"));
+    assert!(!html.contains("badScript"));
+    assert!(!html.contains("badStyle"));
+    let docx = convert("markdown.docx", input);
+    let text = String::from_utf8(convert("docx.text", &docx)).unwrap();
+    for expected in ["Title", "Before inline", "Block", "After"] { assert!(text.contains(expected)); }
+}
