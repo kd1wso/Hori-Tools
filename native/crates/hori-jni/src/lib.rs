@@ -10,7 +10,10 @@ pub extern "system" fn Java_com_horitools_core_nativebridge_NativeBindings_engin
         Ok(Ok(json)) => match env.new_string(json) {
             Ok(value) => value.into_raw(),
             Err(_) => {
-                let _ = env.throw_new("java/lang/IllegalStateException", "Cannot allocate engine response");
+                let _ = env.throw_new(
+                    "java/lang/IllegalStateException",
+                    "Cannot allocate engine response",
+                );
                 std::ptr::null_mut()
             }
         },
