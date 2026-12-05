@@ -19,6 +19,7 @@ pub struct EngineInfo {
     pub protocol_version: u32,
     pub engine_version: &'static str,
     pub capabilities: Vec<Capability>,
+    pub image_formats: Vec<crate::modules::images::FormatCapability>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

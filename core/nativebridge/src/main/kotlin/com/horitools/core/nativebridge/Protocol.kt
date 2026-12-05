@@ -4,7 +4,20 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 data class Capability(val id: String, val inputMime: String, val outputMime: String)
-data class EngineCapabilities(val protocolVersion: Int, val engineVersion: String, val capabilities: List<Capability>) {
+data class ImageFormatCapability(
+    val format: String,
+    val decode: Boolean,
+    val encode: Boolean,
+    val transparency: Boolean,
+    val qualityControl: Boolean,
+    val limitation: String,
+)
+data class EngineCapabilities(
+    val protocolVersion: Int,
+    val engineVersion: String,
+    val capabilities: List<Capability>,
+    val imageFormats: List<ImageFormatCapability> = emptyList(),
+) {
     internal companion object {
         fun decode(json: JSONObject): EngineCapabilities {
             val routes = json.getJSONArray("capabilities")
@@ -12,7 +25,14 @@ data class EngineCapabilities(val protocolVersion: Int, val engineVersion: Strin
                 List(routes.length()) { index ->
                     val route = routes.getJSONObject(index)
                     Capability(route.getString("id"), route.getString("inputMime"), route.getString("outputMime"))
-                })
+                }, json.optJSONArray("imageFormats")?.let { formats ->
+                    List(formats.length()) { index ->
+                        val format = formats.getJSONObject(index)
+                        ImageFormatCapability(format.getString("format"), format.getBoolean("decode"),
+                            format.getBoolean("encode"), format.getBoolean("transparency"),
+                            format.getBoolean("quality_control"), format.getString("limitation"))
+                    }
+                } ?: emptyList())
         }
     }
 }

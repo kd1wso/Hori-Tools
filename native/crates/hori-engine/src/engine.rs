@@ -59,6 +59,7 @@ impl ConversionEngine {
             protocol_version: 1,
             engine_version: env!("CARGO_PKG_VERSION"),
             capabilities: self.converters.iter().map(Converter::capability).collect(),
+            image_formats: modules::images::format_capabilities(),
         }
     }
 
