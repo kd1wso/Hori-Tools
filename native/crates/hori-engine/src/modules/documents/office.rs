@@ -1,6 +1,6 @@
 use std::io::{Cursor, Read, Write};
 
-use roxmltree::{Document, NodeEdge, ParsingOptions};
+use roxmltree::{Document, ParsingOptions};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipArchive, ZipWriter};
 
@@ -137,14 +137,17 @@ fn extract(
         }
         root.children().find(|node| node.has_tag_name((W, "body")))
     }.ok_or_else(|| invalid("Missing document text body"))?;
-    let mut depth = 0usize;
-    for edge in body.traverse() {
+    let mut stack = vec![(body, false, 1usize)];
+    while let Some((node, closing, depth)) = stack.pop() {
         cancel.check()?;
-        match edge {
-            NodeEdge::Start(node) => {
-                depth += 1;
+        match closing {
+            false => {
                 if depth > 128 {
                     return Err(limit("Document XML nesting exceeds 128"));
+                }
+                stack.push((node, true, depth));
+                for child in node.children().rev() {
+                    stack.push((child, false, depth + 1));
                 }
                 if node.is_text() {
                     let keep = if odt {
@@ -168,8 +171,7 @@ fn extract(
                     output.write_all(&vec![b' '; count])?;
                 }
             }
-            NodeEdge::End(node) => {
-                depth -= 1;
+            true => {
                 if node.has_tag_name((W, "p")) || node.has_tag_name((TEXT, "p")) || node.has_tag_name((TEXT, "h")) {
                     output.write_all(b"\n")?;
                 }
