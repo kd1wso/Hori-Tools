@@ -63,6 +63,7 @@ pub enum ErrorCode {
     UnsupportedContent,
     InvalidRequest,
     InvalidInput,
+    InvalidOutput,
     InputMissing,
     InputLimit,
     OutputLimit,
@@ -107,6 +108,7 @@ impl From<std::io::Error> for EngineError {
 pub enum ProgressStage {
     Reading,
     Converting,
+    Validating,
     Committing,
     Complete,
 }

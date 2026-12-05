@@ -1,5 +1,5 @@
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::{Read, Seek, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -175,6 +175,32 @@ impl ConversionEngine {
             ));
         }
         converted?;
+        progress(Progress {
+            stage: ProgressStage::Validating,
+            bytes: 0,
+        });
+        cancel.check()?;
+        temporary.as_file_mut().rewind()?;
+        let mut actual = Vec::new();
+        loop {
+            cancel.check()?;
+            let count = temporary.as_file_mut().read(&mut chunk)?;
+            if count == 0 {
+                break;
+            }
+            if actual.len() as u64 + count as u64 > request.limits.output_bytes {
+                return Err(EngineError::new(
+                    ErrorCode::OutputLimit,
+                    "Validation output limit exceeded",
+                ));
+            }
+            actual.extend_from_slice(&chunk[..count]);
+            progress(Progress {
+                stage: ProgressStage::Validating,
+                bytes: actual.len() as u64,
+            });
+        }
+        converter.validate(&bytes, &actual, cancel)?;
         temporary.as_file_mut().sync_all()?;
         progress(Progress {
             stage: ProgressStage::Committing,

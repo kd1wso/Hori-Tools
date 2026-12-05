@@ -9,7 +9,7 @@ pub mod video;
 use std::io::Write;
 
 use crate::inspection::ContentKind;
-use crate::{CancellationToken, Capability, EngineError};
+use crate::{CancellationToken, Capability, EngineError, ErrorCode};
 
 pub(crate) struct Converter {
     pub id: &'static str,
@@ -20,6 +20,31 @@ pub(crate) struct Converter {
 }
 
 impl Converter {
+    /// Validate the bytes read back from disk against the converter's exact
+    /// deterministic serialization. Comparison writes allocate no output buffer.
+    pub fn validate(
+        &self,
+        input: &[u8],
+        actual: &[u8],
+        cancel: &CancellationToken,
+    ) -> Result<(), EngineError> {
+        cancel.check()?;
+        let mut comparison = ComparisonWriter {
+            actual,
+            position: 0,
+            cancel,
+        };
+        let result = (self.run)(input, &mut comparison, cancel);
+        cancel.check()?;
+        if result.is_err() || comparison.position != actual.len() {
+            return Err(EngineError::new(
+                ErrorCode::InvalidOutput,
+                "Output does not match validated conversion",
+            ));
+        }
+        Ok(())
+    }
+
     pub fn capability(&self) -> Capability {
         Capability {
             id: self.id.into(),
@@ -38,4 +63,28 @@ pub(crate) fn registry() -> Vec<Converter> {
     routes.extend(archives::converters());
     routes.extend(data::converters());
     routes
+}
+
+struct ComparisonWriter<'a> {
+    actual: &'a [u8],
+    position: usize,
+    cancel: &'a CancellationToken,
+}
+
+impl Write for ComparisonWriter<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if self.cancel.is_cancelled() {
+            return Err(std::io::Error::other("Validation cancelled"));
+        }
+        let end = self.position.saturating_add(bytes.len());
+        if self.actual.get(self.position..end) != Some(bytes) {
+            return Err(std::io::Error::other("Output mismatch"));
+        }
+        self.position = end;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }

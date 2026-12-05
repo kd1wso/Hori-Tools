@@ -156,6 +156,7 @@ fn cancellation_before_and_during_work_cleans_temporary_files() {
     for stage in [
         None,
         Some(ProgressStage::Reading),
+        Some(ProgressStage::Validating),
         Some(ProgressStage::Committing),
     ] {
         let (directory, request) = fixture(b"hello", "text.html");
@@ -212,4 +213,78 @@ fn protocol_serialization_roundtrips() {
         serde_json::from_str::<EngineError>(&serialized).unwrap(),
         error
     );
+}
+
+#[test]
+fn json_rejects_nested_and_escaped_duplicate_keys() {
+    for source in [
+        r#"{"x":1,"x":2}"#,
+        r#"{"outer":[{"x":1,"\u0078":2}]}"#,
+    ] {
+        for route in ["json.pretty", "json.minify"] {
+            let (directory, request) = fixture(source.as_bytes(), route);
+            assert_eq!(run(&request).unwrap_err().code, ErrorCode::InvalidInput);
+            assert_clean(&directory);
+        }
+    }
+}
+
+#[test]
+fn json_preserves_number_tokens_and_object_order() {
+    let source = r#"{"z":1234567890123456789012345678901234567890,"a":0.123456789012345678901234567890,"e":1.2300E+999,"n":-0}"#;
+    let (directory, request) = fixture(source.as_bytes(), "json.pretty");
+    run(&request).unwrap();
+    let second = ConversionRequest {
+        converter_id: "json.minify".into(),
+        input: request.output,
+        output: directory.path().join("compact"),
+        limits: Limits::default(),
+    };
+    run(&second).unwrap();
+    assert_eq!(fs::read_to_string(second.output).unwrap(), source);
+}
+
+#[test]
+fn validation_detects_corrupted_temporary_output_and_cleans_up() {
+    let (directory, request) = fixture(b"hello", "text.html");
+    let mut corrupted = false;
+    let error = ConversionEngine::new()
+        .convert(&request, &CancellationToken::default(), |p| {
+            if p.stage == ProgressStage::Validating && !corrupted {
+                for entry in fs::read_dir(directory.path()).unwrap() {
+                    let path = entry.unwrap().path();
+                    if path != request.input {
+                        fs::write(path, b"corrupt output").unwrap();
+                        corrupted = true;
+                    }
+                }
+            }
+        })
+        .unwrap_err();
+    assert!(corrupted);
+    assert_eq!(error.code, ErrorCode::InvalidOutput);
+    assert!(!request.output.exists());
+    assert_clean(&directory);
+}
+
+#[test]
+fn validation_readback_respects_output_limit() {
+    let (directory, mut request) = fixture(b"hello", "text.html");
+    request.limits.output_bytes = 256;
+    let mut changed = false;
+    let error = ConversionEngine::new()
+        .convert(&request, &CancellationToken::default(), |p| {
+            if p.stage == ProgressStage::Validating && !changed {
+                for entry in fs::read_dir(directory.path()).unwrap() {
+                    let path = entry.unwrap().path();
+                    if path != request.input {
+                        fs::write(path, [b'x'; 257]).unwrap();
+                        changed = true;
+                    }
+                }
+            }
+        })
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::OutputLimit);
+    assert_clean(&directory);
 }
