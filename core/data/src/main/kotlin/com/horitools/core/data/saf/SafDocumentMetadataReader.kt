@@ -22,13 +22,13 @@ class SafDocumentMetadataReader(
     private val resolver: ContentResolver,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : DocumentMetadataReader {
-    override suspend fun read(uri: String): MetadataResult = withContext(ioDispatcher) {
+    override suspend fun read(uri: String): MetadataResult = withContext<MetadataResult>(ioDispatcher) {
         if (uri.length > MAX_URI_LENGTH) return@withContext failure(MetadataError.InvalidUri)
         val parsed = Uri.parse(uri)
         if (parsed.scheme != ContentResolver.SCHEME_CONTENT || parsed.authority.isNullOrBlank()) {
             return@withContext failure(MetadataError.InvalidUri)
         }
-        suspendCancellableCoroutine { continuation ->
+        suspendCancellableCoroutine<MetadataResult> { continuation ->
             val signal = CancellationSignal()
             continuation.invokeOnCancellation { signal.cancel() }
             val result = try {
