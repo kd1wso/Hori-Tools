@@ -65,7 +65,7 @@ fn markdown_structure_and_office_roundtrips() {
 }
 #[test]
 fn unicode_and_bom_survive_docx() {
-    let source = "?????? ?? ??";
+    let source = "\u{41f}\u{440}\u{438}\u{432}\u{435}\u{442} \u{4e16}\u{754c} \u{1f600}";
     let docx = convert("text.docx", source.as_bytes());
     assert!(String::from_utf8(convert("docx.text", &docx))
         .unwrap()
@@ -136,7 +136,7 @@ fn all_textual_pdf_routes_create_real_pdf() {
 fn unsupported_fonts_and_renderers_are_explicit() {
     let error = convert_document(
         "text.pdf",
-        "??".as_bytes(),
+        "\u{4e16}\u{754c}".as_bytes(),
         &DocumentOptions::default(),
         &CancellationToken::default(),
     )
@@ -279,4 +279,11 @@ fn generated_office_xml_is_well_formed() {
     std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml)
         .unwrap();
     roxmltree::Document::parse(&xml).unwrap();
+}
+#[test]
+fn html_line_breaks_and_nested_scripts_are_inert(){let text=String::from_utf8(convert("html.text",b"<p>One<br>Two<script>bad()</script></p>")).unwrap();assert!(text.contains("One\nTwo"));assert!(!text.contains("bad"));}
+#[test]
+fn spreadsheet_sparse_allocation_is_rejected(){
+ let mut workbook=rust_xlsxwriter::Workbook::new();workbook.add_worksheet().write_string(999_999,10,"boom").unwrap();let input=workbook.save_to_buffer().unwrap();
+ assert_eq!(convert_document("xlsx.csv",&input,&DocumentOptions::default(),&CancellationToken::default()).unwrap_err().code,ErrorCode::InvalidInput);
 }

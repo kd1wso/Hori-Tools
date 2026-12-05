@@ -323,7 +323,14 @@ fn html_blocks(source: &str, warnings: &mut Vec<String>) -> Result<Vec<Block>, E
         }) {
             continue;
         }
-        let text = |e: ElementRef<'_>| e.text().collect::<String>();
+        let text = |e: ElementRef<'_>| {
+ let mut value=String::new();
+ for node in e.descendants(){
+ if node.ancestors().filter_map(ElementRef::wrap).any(|p|matches!(p.value().name(),"script"|"style"|"noscript")){continue;}
+ if let Some(t)=node.value().as_text(){value.push_str(t);}
+ if let Some(element)=ElementRef::wrap(node){if element.value().name()=="br"{value.push('\n');}}
+ }value
+ };
         match el.value().name() {
             "table" => {
                 let rows = Selector::parse("tr").map_err(parse_error)?;
@@ -349,6 +356,7 @@ fn html_blocks(source: &str, warnings: &mut Vec<String>) -> Result<Vec<Block>, E
         if let Some(el) = document.select(&body).next() {
             let mut value = String::new();
             for node in el.descendants() {
+ if let Some(element)=ElementRef::wrap(node){if element.value().name()=="br"{value.push('\n');}}
                 if let Some(t) = node.value().as_text() {
                     if !node
                         .ancestors()
