@@ -281,9 +281,32 @@ fn generated_office_xml_is_well_formed() {
     roxmltree::Document::parse(&xml).unwrap();
 }
 #[test]
-fn html_line_breaks_and_nested_scripts_are_inert(){let text=String::from_utf8(convert("html.text",b"<p>One<br>Two<script>bad()</script></p>")).unwrap();assert!(text.contains("One\nTwo"));assert!(!text.contains("bad"));}
+fn html_line_breaks_and_nested_scripts_are_inert() {
+    let text = String::from_utf8(convert(
+        "html.text",
+        b"<p>One<br>Two<script>bad()</script></p>",
+    ))
+    .unwrap();
+    assert!(text.contains("One\nTwo"));
+    assert!(!text.contains("bad"));
+}
 #[test]
-fn spreadsheet_sparse_allocation_is_rejected(){
- let mut workbook=rust_xlsxwriter::Workbook::new();workbook.add_worksheet().write_string(999_999,10,"boom").unwrap();let input=workbook.save_to_buffer().unwrap();
- assert_eq!(convert_document("xlsx.csv",&input,&DocumentOptions::default(),&CancellationToken::default()).unwrap_err().code,ErrorCode::InvalidInput);
+fn spreadsheet_sparse_allocation_is_rejected() {
+    let mut workbook = rust_xlsxwriter::Workbook::new();
+    workbook
+        .add_worksheet()
+        .write_string(999_999, 10, "boom")
+        .unwrap();
+    let input = workbook.save_to_buffer().unwrap();
+    assert_eq!(
+        convert_document(
+            "xlsx.csv",
+            &input,
+            &DocumentOptions::default(),
+            &CancellationToken::default()
+        )
+        .unwrap_err()
+        .code,
+        ErrorCode::InvalidInput
+    );
 }
