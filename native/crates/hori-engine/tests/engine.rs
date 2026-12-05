@@ -78,7 +78,7 @@ fn capabilities_are_real_and_schema_stays_compatible() {
     assert!(json["engineVersion"].is_string());
     assert_eq!(json["capabilities"][0]["inputMime"], "text/plain");
     assert!(!modules::images::capabilities().is_empty());
-    assert!(modules::audio::capabilities().is_empty());
+    assert_eq!(modules::audio::capabilities().len(), 4);
     assert!(modules::video::capabilities().is_empty());
     assert!(modules::archives::capabilities().is_empty());
 }
