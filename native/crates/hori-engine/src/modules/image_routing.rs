@@ -10,6 +10,7 @@ fn map_error(error: ImageError) -> EngineError {
     let code = match &error {
         ImageError::InvalidOptions(_) => ErrorCode::InvalidRequest,
         ImageError::ResourceLimit(_) => ErrorCode::InputLimit,
+        ImageError::OutputLimit(_) => ErrorCode::OutputLimit,
         ImageError::UnsupportedCodec(_) => ErrorCode::UnsupportedConversion,
         ImageError::Cancelled => ErrorCode::Cancelled,
         _ => ErrorCode::InvalidInput,
