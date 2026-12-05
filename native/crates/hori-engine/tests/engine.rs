@@ -62,7 +62,13 @@ fn detection_uses_signatures_and_parsing() {
 fn capabilities_are_real_and_schema_stays_compatible() {
     let info = engine_info();
     let ids: Vec<_> = info.capabilities.iter().map(|c| c.id.as_str()).collect();
-    for required in ["text.html", "json.pretty", "json.minify", "png.jpeg", "svg.png"] {
+    for required in [
+        "text.html",
+        "json.pretty",
+        "json.minify",
+        "png.jpeg",
+        "svg.png",
+    ] {
         assert!(ids.contains(&required));
     }
     let unique: std::collections::HashSet<_> = ids.iter().collect();

@@ -34,7 +34,12 @@ pub(crate) fn run(
         Some("tiff") => ImageFormat::Tiff,
         Some("ico") => ImageFormat::Ico,
         Some("avif") => ImageFormat::Avif,
-        _ => return Err(EngineError::new(ErrorCode::UnsupportedConversion, "Unknown image route")),
+        _ => {
+            return Err(EngineError::new(
+                ErrorCode::UnsupportedConversion,
+                "Unknown image route",
+            ))
+        }
     };
     let result = images::convert(input, format, options).map_err(map_error)?;
     cancel.check()?;

@@ -3,8 +3,8 @@ pub mod archives;
 pub mod audio;
 pub mod data;
 pub mod documents;
-pub mod images;
 mod image_routing;
+pub mod images;
 pub mod video;
 
 use std::io::Write;
@@ -30,22 +30,43 @@ impl Converter {
     ) -> Result<Vec<String>, EngineError> {
         if self.input_mime.starts_with("image/") {
             if options.document.is_some() {
-                return Err(EngineError::new(ErrorCode::InvalidRequest, "Document options on an image route"));
+                return Err(EngineError::new(
+                    ErrorCode::InvalidRequest,
+                    "Document options on an image route",
+                ));
             }
-            return image_routing::run(self.id, input, output, cancel,
-                &options.image.clone().unwrap_or_default());
+            return image_routing::run(
+                self.id,
+                input,
+                output,
+                cancel,
+                &options.image.clone().unwrap_or_default(),
+            );
         }
-        if documents::capabilities().iter().any(|route| route.id == self.id) {
+        if documents::capabilities()
+            .iter()
+            .any(|route| route.id == self.id)
+        {
             if options.image.is_some() {
-                return Err(EngineError::new(ErrorCode::InvalidRequest, "Image options on a document route"));
+                return Err(EngineError::new(
+                    ErrorCode::InvalidRequest,
+                    "Image options on a document route",
+                ));
             }
-            let result = documents::convert_document(self.id, input,
-                &options.document.clone().unwrap_or_default(), cancel)?;
+            let result = documents::convert_document(
+                self.id,
+                input,
+                &options.document.clone().unwrap_or_default(),
+                cancel,
+            )?;
             output.write_all(&result.bytes)?;
             return Ok(result.warnings);
         }
         if options.image.is_some() || options.document.is_some() {
-            return Err(EngineError::new(ErrorCode::InvalidRequest, "Options unsupported for this route"));
+            return Err(EngineError::new(
+                ErrorCode::InvalidRequest,
+                "Options unsupported for this route",
+            ));
         }
         (self.run)(input, output, cancel)?;
         Ok(Vec::new())

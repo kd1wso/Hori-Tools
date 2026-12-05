@@ -18,7 +18,11 @@ fn png() -> Vec<u8> {
 #[test]
 fn every_advertised_image_route_runs_through_safe_file_engine() {
     let source = png();
-    for route in engine_info().capabilities.into_iter().filter(|c| c.input_mime.starts_with("image/")) {
+    for route in engine_info()
+        .capabilities
+        .into_iter()
+        .filter(|c| c.input_mime.starts_with("image/"))
+    {
         let bytes = match route.input_mime.as_str() {
             "image/png" => source.clone(),
             "image/jpeg" => images::convert(&source, ImageFormat::Jpeg, &ImageOptions::default()).unwrap().bytes,
@@ -35,10 +39,14 @@ fn every_advertised_image_route_runs_through_safe_file_engine() {
         let output = dir.path().join("result");
         fs::write(&input, bytes).unwrap();
         let request = ConversionRequest {
-            converter_id: route.id.clone(), input, output: output.clone(),
-            limits: Limits::default(), options: ConversionOptions::default(),
+            converter_id: route.id.clone(),
+            input,
+            output: output.clone(),
+            limits: Limits::default(),
+            options: ConversionOptions::default(),
         };
-        let result = ConversionEngine::new().convert(&request, &CancellationToken::default(), |_| {})
+        let result = ConversionEngine::new()
+            .convert(&request, &CancellationToken::default(), |_| {})
             .unwrap_or_else(|error| panic!("{}: {error}", route.id));
         assert!(!result.warnings.is_empty());
         let actual = fs::read(&output).unwrap();
@@ -48,7 +56,9 @@ fn every_advertised_image_route_runs_through_safe_file_engine() {
             let metadata = images::inspect(&actual, &Default::default()).unwrap();
             assert_eq!((metadata.width, metadata.height), (12, 8));
         }
-        let second = ConversionEngine::new().convert(&request, &CancellationToken::default(), |_| {}).unwrap_err();
+        let second = ConversionEngine::new()
+            .convert(&request, &CancellationToken::default(), |_| {})
+            .unwrap_err();
         assert_eq!(second.code, ErrorCode::OutputExists);
         assert_eq!(fs::read(output).unwrap(), actual);
     }
@@ -60,20 +70,31 @@ fn configured_output_is_validated_and_invalid_settings_publish_nothing() {
     let input = dir.path().join("input");
     fs::write(&input, png()).unwrap();
     let mut request = ConversionRequest {
-        converter_id: "png.jpeg".into(), input, output: dir.path().join("result"),
+        converter_id: "png.jpeg".into(),
+        input,
+        output: dir.path().join("result"),
         limits: Limits::default(),
         options: ConversionOptions {
-            image: Some(ImageOptions { width: Some(6), rotation: 90, ..Default::default() }),
+            image: Some(ImageOptions {
+                width: Some(6),
+                rotation: 90,
+                ..Default::default()
+            }),
             document: None,
         },
     };
-    let result = ConversionEngine::new().convert(&request, &CancellationToken::default(), |_| {}).unwrap();
+    let result = ConversionEngine::new()
+        .convert(&request, &CancellationToken::default(), |_| {})
+        .unwrap();
     assert!(!result.warnings.is_empty());
-    let metadata = images::inspect(&fs::read(&request.output).unwrap(), &Default::default()).unwrap();
+    let metadata =
+        images::inspect(&fs::read(&request.output).unwrap(), &Default::default()).unwrap();
     assert_eq!((metadata.width, metadata.height), (4, 6));
     request.output = dir.path().join("invalid");
     request.options.image.as_mut().unwrap().quality = 0;
-    let error = ConversionEngine::new().convert(&request, &CancellationToken::default(), |_| {}).unwrap_err();
+    let error = ConversionEngine::new()
+        .convert(&request, &CancellationToken::default(), |_| {})
+        .unwrap_err();
     assert_eq!(error.code, ErrorCode::InvalidRequest);
     assert!(!request.output.exists());
 }
