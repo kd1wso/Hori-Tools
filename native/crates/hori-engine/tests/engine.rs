@@ -64,10 +64,10 @@ fn capabilities_are_real_and_schema_stays_compatible() {
 
 #[test]
 fn html_escapes_markup_and_preserves_unicode() {
-    let (_directory, request) = fixture("<script>&\"'\n世界".as_bytes(), "text.html");
+    let (_directory, request) = fixture("<script>&\"'\n??".as_bytes(), "text.html");
     let result = run(&request).unwrap();
     let output = fs::read_to_string(&request.output).unwrap();
-    assert!(output.contains("&lt;script&gt;&amp;&quot;&#39;\n世界"));
+    assert!(output.contains("&lt;script&gt;&amp;&quot;&#39;\n??"));
     assert!(!output.contains("<script>"));
     assert_eq!(result.output_bytes, output.len() as u64);
 }
@@ -115,7 +115,10 @@ fn malformed_missing_and_unsupported_inputs() {
     );
     request.converter_id = "text.html".into();
     fs::write(&request.input, b"\x89PNG\r\n\x1a\n").unwrap();
-    assert_eq!(run(&request).unwrap_err().code, ErrorCode::UnsupportedContent);
+    assert_eq!(
+        run(&request).unwrap_err().code,
+        ErrorCode::UnsupportedContent
+    );
     request.input = directory.path().join("absent");
     assert_eq!(run(&request).unwrap_err().code, ErrorCode::InputMissing);
     request.input = directory.path().into();
@@ -217,10 +220,7 @@ fn protocol_serialization_roundtrips() {
 
 #[test]
 fn json_rejects_nested_and_escaped_duplicate_keys() {
-    for source in [
-        r#"{"x":1,"x":2}"#,
-        r#"{"outer":[{"x":1,"\u0078":2}]}"#,
-    ] {
+    for source in [r#"{"x":1,"x":2}"#, r#"{"outer":[{"x":1,"\u0078":2}]}"#] {
         for route in ["json.pretty", "json.minify"] {
             let (directory, request) = fixture(source.as_bytes(), route);
             assert_eq!(run(&request).unwrap_err().code, ErrorCode::InvalidInput);

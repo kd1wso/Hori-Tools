@@ -9,8 +9,8 @@ use tempfile::NamedTempFile;
 use crate::inspection::inspect;
 use crate::modules::{self, Converter};
 use crate::{
-    ConversionRequest, ConversionResult, EngineError, EngineInfo, ErrorCode, Progress, ProgressStage,
-    MAX_INPUT_BYTES, MAX_OUTPUT_BYTES,
+    ConversionRequest, ConversionResult, EngineError, EngineInfo, ErrorCode, Progress,
+    ProgressStage, MAX_INPUT_BYTES, MAX_OUTPUT_BYTES,
 };
 
 #[derive(Debug, Clone, Default)]
@@ -27,7 +27,10 @@ impl CancellationToken {
 
     pub(crate) fn check(&self) -> Result<(), EngineError> {
         if self.is_cancelled() {
-            Err(EngineError::new(ErrorCode::Cancelled, "Conversion cancelled"))
+            Err(EngineError::new(
+                ErrorCode::Cancelled,
+                "Conversion cancelled",
+            ))
         } else {
             Ok(())
         }
@@ -97,7 +100,10 @@ impl ConversionEngine {
             ));
         }
         if metadata.len() > request.limits.input_bytes {
-            return Err(EngineError::new(ErrorCode::InputLimit, "Input limit exceeded"));
+            return Err(EngineError::new(
+                ErrorCode::InputLimit,
+                "Input limit exceeded",
+            ));
         }
         let parent = request
             .output
@@ -134,7 +140,10 @@ impl ConversionEngine {
                 break;
             }
             if bytes.len() as u64 + count as u64 > request.limits.input_bytes {
-                return Err(EngineError::new(ErrorCode::InputLimit, "Input limit exceeded"));
+                return Err(EngineError::new(
+                    ErrorCode::InputLimit,
+                    "Input limit exceeded",
+                ));
             }
             bytes.extend_from_slice(&chunk[..count]);
             progress(Progress {
