@@ -2,14 +2,18 @@ use hori_engine::modules::documents::{convert_document, inspect_pdf, DocumentOpt
 use hori_engine::{CancellationToken, ErrorCode};
 use std::io::{Cursor, Write};
 fn convert(id: &str, input: &[u8]) -> Vec<u8> {
-    convert_document(
-        id,
-        input,
-        &DocumentOptions::default(),
-        &CancellationToken::default(),
-    )
-    .unwrap()
-    .bytes
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("misleading.bin");
+    let output = dir.path().join("result");
+    std::fs::write(&source, input).unwrap();
+    let request = hori_engine::ConversionRequest {
+        converter_id: id.into(), input: source, output: output.clone(),
+        limits: Default::default(), options: Default::default(),
+    };
+    hori_engine::ConversionEngine::new()
+        .convert(&request, &CancellationToken::default(), |_| {})
+        .unwrap_or_else(|error| panic!("{id}: {error}"));
+    std::fs::read(output).unwrap()
 }
 fn package(files: &[(&str, &str)]) -> Vec<u8> {
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
