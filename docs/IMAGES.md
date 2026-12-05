@@ -41,3 +41,4 @@ All builds, lockfile generation, formatting and tests are performed by GitHub
 Actions. Tests generate real encoded fixtures and check decode/encode pairs,
 transparency, sizing, rotation, JPEG quality, SVG alpha, AVIF signature, unsupported
 codecs, batch partial failure, frame timing and resource limits.
+Resource limits are hard engine ceilings: callers can only reduce defaults, never raise them. Settings and limit fields serialize in camelCase for the JNI JSON protocol.

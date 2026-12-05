@@ -241,3 +241,10 @@ fn bounded_reader_and_registry_are_explicit() {
             .decode
     );
 }
+
+#[test]
+fn limits_cannot_be_raised_and_options_use_camel_case() {
+    let source=png();let l=ImageLimits{max_decode_bytes:u64::MAX,..Default::default()};assert!(matches!(inspect(&source,&l),Err(ImageError::InvalidOptions(_))));
+    let value=serde_json::to_value(ImageOptions::default()).unwrap();assert_eq!(value["preserveAspectRatio"],true);assert!(value["limits"].get("maxPixels").is_some());
+    assert!(serde_json::from_str::<ImageOptions>(r#"{"surprise":true}"#).is_err());
+}
