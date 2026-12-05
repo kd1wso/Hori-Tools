@@ -1,3 +1,6 @@
+mod office;
+mod web;
+
 use std::io::Write;
 
 use super::Converter;
@@ -9,13 +12,16 @@ pub fn capabilities() -> Vec<Capability> {
 }
 
 pub(crate) fn converters() -> Vec<Converter> {
-    vec![Converter {
+    let mut routes = vec![Converter {
         id: "text.html",
         input_mime: "text/plain",
         output_mime: "text/html",
         accepts: |kind| matches!(kind, ContentKind::Text | ContentKind::Json),
         run: to_html,
-    }]
+    }];
+    routes.extend(web::converters());
+    routes.extend(office::converters());
+    routes
 }
 
 fn to_html(
@@ -43,3 +49,4 @@ fn to_html(
     output.write_all(b"</pre></body></html>\n")?;
     Ok(())
 }
+

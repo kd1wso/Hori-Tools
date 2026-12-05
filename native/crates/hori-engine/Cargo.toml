@@ -7,3 +7,7 @@ edition.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value", "arbitrary_precision"] }
 tempfile = "3"
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+html2text = "0.14"
+roxmltree = "0.20"
+zip = { version = "2.4", default-features = false, features = ["deflate"] }
