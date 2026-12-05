@@ -50,6 +50,31 @@ class MediaBackendTest {
             }
         } finally { dir.deleteRecursively() }
     }
+    @Test fun flacPreservesPcmSamples() {
+        val dir = directory()
+        try {
+            val input = wave(dir)
+            val flac = File(dir, "lossless.flac")
+            val restored = File(dir, "lossless.wav")
+            MediaBackend.newJob().use { it.convertAudio(input, flac,
+                MediaBackend.AudioSettings(MediaBackend.AudioFormat.FLAC, 48000, 1)) }
+            MediaBackend.newJob().use { it.convertAudio(flac, restored,
+                MediaBackend.AudioSettings(MediaBackend.AudioFormat.WAV, 48000, 1)) }
+            fun pcm(file: File): ByteArray {
+                val bytes = file.readBytes()
+                var offset = 12
+                while (offset + 8 <= bytes.size) {
+                    val size = ByteBuffer.wrap(bytes, offset + 4, 4).order(ByteOrder.LITTLE_ENDIAN).int
+                    require(size >= 0 && offset.toLong() + 8 + size <= bytes.size)
+                    if (String(bytes.copyOfRange(offset, offset + 4)) == "data")
+                        return bytes.copyOfRange(offset + 8, offset + 8 + size)
+                    offset += 8 + size + size % 2
+                }
+                error("Missing WAV data")
+            }
+            assertArrayEquals(pcm(input), pcm(restored))
+        } finally { dir.deleteRecursively() }
+    }
     @Test fun noOverwriteCancellationAndMalformedInput() {
         val dir = directory()
         try {
@@ -76,7 +101,7 @@ class MediaBackendTest {
     @Test fun videoRemuxThumbnailAndAudioExtraction() {
         val dir = directory()
         try {
-            val input = File(dir, "fixture.mp4")
+            val input = File(dir, "?????-??.mp4")
             InstrumentationRegistry.getInstrumentation().context.assets.open("media-fixture.mp4").use { source ->
                 input.outputStream().use { source.copyTo(it) }
             }
@@ -87,6 +112,11 @@ class MediaBackendTest {
                 val after = job.inspect(output)
                 assertEquals(before.streams.map { it.codec }, after.streams.map { it.codec })
                 assertEquals(2, after.streams.size)
+                assertEquals("???? ??", before.metadata["title"])
+                assertEquals(before.metadata["title"], after.metadata.entries.firstOrNull { it.key.equals("title", ignoreCase = true) }?.value)
+                val initialOffset = before.streams[0].startUs - before.streams[1].startUs
+                val finalOffset = after.streams[0].startUs - after.streams[1].startUs
+                assertTrue("A/V offset changed", abs(initialOffset - finalOffset) < 30000)
                 assertTrue(abs(before.durationUs - after.durationUs) < 100000)
             }
             val jpeg = File(dir, "thumbnail.jpg")

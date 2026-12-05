@@ -5,13 +5,16 @@ revision=f46e514491172d15bd74b4abb1814cd2f05a763e
 root=$(pwd)
 work="$root/.media-build"
 mkdir -p "$work/source"
-curl --fail --location --retry 3 "https://github.com/FFmpeg/FFmpeg/archive/$revision.tar.gz" | tar xz --strip-components=1 -C "$work/source"
+if [[ ! -f "$work/source/configure" ]]; then
+  curl --fail --location --retry 3 "https://github.com/FFmpeg/FFmpeg/archive/$revision.tar.gz" | tar xz --strip-components=1 -C "$work/source"
+fi
 ndk="$ANDROID_HOME/ndk/28.2.13676358"
 toolchain="$ndk/toolchains/llvm/prebuilt/linux-x86_64"
 for abi in arm64-v8a x86_64; do
   if [[ $abi == arm64-v8a ]]; then arch=aarch64; triple=aarch64-linux-android; else arch=x86_64; triple=x86_64-linux-android; fi
   prefix="$work/$abi/install"
   mkdir -p "$work/$abi/build"
+  if [[ ! -f "$prefix/lib/libavcodec.so" ]]; then
   pushd "$work/$abi/build"
   "$work/source/configure" --prefix="$prefix" --target-os=android --arch="$arch" --enable-cross-compile \
     --cc="$toolchain/bin/${triple}26-clang" --cxx="$toolchain/bin/${triple}26-clang++" \
@@ -23,6 +26,7 @@ for abi in arm64-v8a x86_64; do
   make -j"$(nproc)"
   make install
   popd
+  fi
   dest="$root/core/nativebridge/src/main/jniLibs/$abi"
   mkdir -p "$dest"
   cp -L "$prefix"/lib/*.so "$dest/"

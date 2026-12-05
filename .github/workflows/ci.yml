@@ -27,14 +27,24 @@ jobs:
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358'
           rustup show
+      - uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809 # v4
+        id: ffmpeg-cache
+        with:
+          path: .media-build
+          key: ffmpeg-android-ndk28-${{ runner.os }}-${{ hashFiles('native/media/build-android.sh') }}
       - name: Build pinned FFmpeg shared libraries and media JNI
         run: bash native/media/build-android.sh
+      - uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        with:
+          path: .media-build
+          key: ffmpeg-android-ndk28-${{ runner.os }}-${{ hashFiles('native/media/build-android.sh') }}
       - name: Generate real media instrumentation fixture
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg
           mkdir -p core/nativebridge/src/androidTest/assets
-          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=160x120:rate=12 -f lavfi -i sine=frequency=440:sample_rate=48000 -t 2 -c:v mpeg4 -c:a aac -metadata title='Media test' core/nativebridge/src/androidTest/assets/media-fixture.mp4
+          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=160x120:rate=12 -f lavfi -i sine=frequency=440:sample_rate=48000 -t 2 -c:v mpeg4 -c:a aac -metadata title='???? ??' core/nativebridge/src/androidTest/assets/media-fixture.mp4
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
         with:
           name: FFmpeg-source-and-relink-${{ github.sha }}
@@ -94,7 +104,10 @@ jobs:
         if: failure()
         with:
           name: diagnostics-${{ github.sha }}
-          path: '**/build/reports/'
+          include-hidden-files: true
+          path: |
+            **/build/reports/
+            .media-build/**/ffbuild/config.log
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
         if: always()
         with:

@@ -41,7 +41,7 @@ object MediaBackend {
         }
     }
     data class Stream(val index: Int, val type: String, val codec: String, val sampleRate: Int,
-                      val channels: Int, val width: Int, val height: Int)
+                      val channels: Int, val width: Int, val height: Int, val startUs: Long)
     data class Inspection(val durationUs: Long, val format: String, val streams: List<Stream>, val metadata: Map<String, String>)
     fun newJob(): MediaJob = MediaJob(MediaNative.create())
 }
@@ -60,7 +60,7 @@ class MediaJob internal constructor(private val handle: Long) : Closeable {
         val streams = (0 until items.length()).map { i ->
             val s = items.getJSONObject(i)
             MediaBackend.Stream(s.getInt("index"), s.getString("type"), s.getString("codec"),
-                s.getInt("sampleRate"), s.getInt("channels"), s.getInt("width"), s.getInt("height"))
+                s.getInt("sampleRate"), s.getInt("channels"), s.getInt("width"), s.getInt("height"), s.getLong("startUs"))
         }
         val tags = json.getJSONObject("metadata")
         return MediaBackend.Inspection(json.getLong("durationUs"), json.getString("format"), streams,
