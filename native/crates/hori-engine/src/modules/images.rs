@@ -6,10 +6,10 @@ use serde::{Deserialize, Serialize};
 use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 
 pub fn capabilities() -> Vec<Capability> {
-    Vec::new()
+    converters().iter().map(Converter::capability).collect()
 }
 pub(crate) fn converters() -> Vec<Converter> {
-    Vec::new()
+    super::image_routing::converters()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
