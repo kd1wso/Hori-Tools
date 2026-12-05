@@ -11,6 +11,12 @@ pub enum ContentKind {
     Jpeg,
     Gif,
     Webp,
+    Bmp,
+    Tiff,
+    Ico,
+    Avif,
+    Heif,
+    Svg,
     Wav,
     Flac,
     Mp3,
@@ -29,6 +35,10 @@ pub fn inspect(bytes: &[u8]) -> ContentKind {
         (&b"\xff\xd8\xff"[..], Jpeg),
         (&b"GIF87a"[..], Gif),
         (&b"GIF89a"[..], Gif),
+        (&b"BM"[..], Bmp),
+        (&b"II\x2a\x00"[..], Tiff),
+        (&b"MM\x00\x2a"[..], Tiff),
+        (&b"\x00\x00\x01\x00"[..], Ico),
         (&b"fLaC"[..], Flac),
         (&b"ID3"[..], Mp3),
         (&b"PK\x03\x04"[..], Zip),
@@ -49,11 +59,20 @@ pub fn inspect(bytes: &[u8]) -> ContentKind {
         }
     }
     if bytes.get(4..8) == Some(b"ftyp") {
-        return Mp4;
+        // Distinguish still-image ISO BMFF brands before generic video.
+        match bytes.get(8..12) {
+            Some(b"avif" | b"avis") => return Avif,
+            Some(b"heic" | b"heix" | b"hevc" | b"hevx" | b"mif1" | b"msf1") => return Heif,
+            _ => return Mp4,
+        }
     }
     let Some(text) = text(bytes) else {
         return Unknown;
     };
+    let trimmed = text.trim_start();
+    if trimmed.starts_with("<svg") || (trimmed.starts_with("<?xml") && trimmed.contains("<svg")) {
+        return Svg;
+    }
     if serde_json::from_str::<serde_json::Value>(text).is_ok() {
         Json
     } else {

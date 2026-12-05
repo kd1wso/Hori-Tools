@@ -30,6 +30,13 @@ fn detection_uses_signatures_and_parsing() {
     for (bytes, expected) in [
         (&b"\x89PNG\r\n\x1a\n"[..], ContentKind::Png),
         (&b"%PDF-1.7"[..], ContentKind::Pdf),
+        (&b"BM"[..], ContentKind::Bmp),
+        (&b"II\x2a\x00"[..], ContentKind::Tiff),
+        (&b"MM\x00\x2a"[..], ContentKind::Tiff),
+        (&b"\x00\x00\x01\x00"[..], ContentKind::Ico),
+        (&b"\x00\x00\x00\x18ftypavif"[..], ContentKind::Avif),
+        (&b"\x00\x00\x00\x18ftypheic"[..], ContentKind::Heif),
+        (&b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>"[..], ContentKind::Svg),
         (&b"PK\x03\x04"[..], ContentKind::Zip),
         (&b"RIFF1234WAVE"[..], ContentKind::Wav),
         (&b"RIFF1234WEBP"[..], ContentKind::Webp),
