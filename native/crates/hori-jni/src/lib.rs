@@ -82,9 +82,7 @@ pub extern "system" fn Java_com_horitools_core_nativebridge_NativeBindings_conve
     callback: JObject,
 ) -> jstring {
     boundary(&mut env, |env| {
-        let outcome = catch_unwind(AssertUnwindSafe(|| {
-            convert(env, handle, request, callback)
-        }))
+        let outcome = catch_unwind(AssertUnwindSafe(|| convert(env, handle, request, callback)))
         .unwrap_or_else(|_| error("internal", "Native conversion panic contained"));
         env.new_string(outcome.to_string())
             .map(|value| value.into_raw())
@@ -129,7 +127,10 @@ fn convert(env: &mut JNIEnv, handle: jlong, request: JString, callback: JObject)
         }
     });
     if callback_failed {
-        return error("callbackFailed", "Progress listener failed; output may exist after complete");
+        return error(
+            "callbackFailed",
+            "Progress listener failed; output may exist after complete",
+        );
     }
     match result {
         Ok(result) => json!({"ok": true, "result": result}),

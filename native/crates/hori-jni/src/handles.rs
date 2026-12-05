@@ -96,8 +96,10 @@ mod tests {
         let threads: Vec<_> = (0..16)
             .map(|_| std::thread::spawn(move || claim(id).is_ok()))
             .collect();
-        let winners = threads.into_iter().filter(|t| t.thread().id() != std::thread::current().id())
-            .map(|t| usize::from(t.join().unwrap())).sum::<usize>();
+        let winners = threads
+            .into_iter()
+            .map(|t| usize::from(t.join().unwrap()))
+            .sum::<usize>();
         assert_eq!(winners, 1);
         let owner_id = create().unwrap();
         let owner = claim(owner_id).unwrap();

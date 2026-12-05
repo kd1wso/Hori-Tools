@@ -85,6 +85,33 @@ class NativeBridgeTest {
         }
     }
 
+    @Test fun boundedCallbackReferencesAndIndependentShutdown() = runBlocking {
+        val first = NativeBridge()
+        val second = NativeBridge()
+        val dir = directory()
+        try {
+            first.initialize()
+            second.initialize()
+            first.shutdown()
+            var rejected = false
+            val input = File(dir, "input").apply { writeText("x".repeat(8 * 1024 * 1024)) }
+            val request = ConversionRequest("text.html", input.path, File(dir, "output").path)
+            try {
+                first.convert(request)
+            } catch (_: IllegalStateException) {
+                rejected = true
+            }
+            assertTrue(rejected)
+            var events = 0
+            assertTrue(second.convert(request) { events++ } is ConversionOutcome.Success)
+            assertTrue("Thousands of callbacks must not exhaust JNI local references", events > 2000)
+        } finally {
+            first.shutdown()
+            second.shutdown()
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun malformedStaleCancelledAndThrowingCallbacks() = runBlocking {
         val bridge = NativeBridge()
         val dir = directory()
