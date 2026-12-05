@@ -1,5 +1,8 @@
 package com.horitools.core.nativebridge
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.os.Looper
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -23,6 +26,48 @@ class NativeBridgeTest {
     private fun directory(): File = File(
         InstrumentationRegistry.getInstrumentation().targetContext.cacheDir, UUID.randomUUID().toString(),
     ).apply { check(mkdirs()) }
+
+    @Test fun imageSettingsAndDocumentPageSelectionCrossJni() = runBlocking {
+        val bridge = NativeBridge()
+        val dir = directory()
+        try {
+            val ids = bridge.initialize().capabilities.map { it.id }
+            assertTrue(ids.containsAll(listOf("png.jpeg", "text.pdf", "pdf.pages", "markdown.html")))
+            val input = File(dir, "pixels.bin")
+            val bitmap = Bitmap.createBitmap(12, 8, Bitmap.Config.ARGB_8888)
+            bitmap.eraseColor(Color.argb(128, 255, 0, 0))
+            input.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            bitmap.recycle()
+            val jpeg = File(dir, "converted.bin")
+            val imageResult = bridge.convert(ConversionRequest("png.jpeg", input.path, jpeg.path,
+                options = ConversionOptions(image = ImageOptions(width = 6, rotation = 90, quality = 90))))
+            assertTrue(imageResult is ConversionOutcome.Success)
+            assertTrue((imageResult as ConversionOutcome.Success).result.warnings.isNotEmpty())
+            val decoded = BitmapFactory.decodeFile(jpeg.path)
+            assertNotNull(decoded)
+            assertEquals(4, decoded.width)
+            assertEquals(6, decoded.height)
+            decoded.recycle()
+            val source = File(dir, "text").apply { writeText("Hello document") }
+            val pdf = File(dir, "document")
+            val documentResult = bridge.convert(ConversionRequest("text.pdf", source.path, pdf.path,
+                options = ConversionOptions(document = DocumentOptions(pageWidthPt = 400f, pageHeightPt = 600f))))
+            assertTrue(documentResult is ConversionOutcome.Success)
+            val selected = File(dir, "selected")
+            assertTrue(bridge.convert(ConversionRequest("pdf.pages", pdf.path, selected.path,
+                options = ConversionOptions(document = DocumentOptions(pages = listOf(1))))) is ConversionOutcome.Success)
+            val text = File(dir, "extracted")
+            assertTrue(bridge.convert(ConversionRequest("pdf.text", selected.path, text.path)) is ConversionOutcome.Success)
+            assertTrue(text.readText().contains("Hello document"))
+            val bad = bridge.convert(ConversionRequest("pdf.pages", pdf.path, File(dir, "bad").path,
+                options = ConversionOptions(document = DocumentOptions(pages = listOf(999)))))
+            assertTrue(bad is ConversionOutcome.Failure)
+            assertFalse(File(dir, "bad").exists())
+        } finally {
+            bridge.shutdown()
+            dir.deleteRecursively()
+        }
+    }
 
     @Test fun capabilityConversionAndConcurrentOwnership() = runBlocking {
         val bridge = NativeBridge()
