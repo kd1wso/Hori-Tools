@@ -324,10 +324,26 @@ class MediaBackendTest {
                 before.streams.single { it.type == "video" }.startUs
             assertTrue("Fixture must have delayed audio", originalOffset in 200_000..300_000)
             val sourcePackets = audioPackets(input)
-            val sourceDecoded = decodeAllTracks(input, 160, 120)
-            val sourceVideo = sourceDecoded.single { it.mime.startsWith("video/") }.timestamps
-            val sourceAudio = sourceDecoded.single { it.mime.startsWith("audio/") }.timestamps
-            assertEquals("Fixture B-frame decoder must drain all frames", 24, sourceVideo.size)
+            // Android's MPEG-4 decoder on this emulator does not return ordered PTS
+            // for the Advanced Simple Profile B-frame source. Read the source timeline
+            // from its sample table; the FFmpeg-transcoded output must still decode
+            // to EOS with strictly increasing timestamps and the full frame count.
+            val extractor = MediaExtractor()
+            val sourceVideo = try {
+                extractor.setDataSource(input.absolutePath)
+                val track = (0 until extractor.trackCount).single {
+                    extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)!!.startsWith("video/")
+                }
+                extractor.selectTrack(track)
+                val times = mutableListOf<Long>()
+                while (extractor.sampleTime >= 0) {
+                    times += extractor.sampleTime
+                    extractor.advance()
+                }
+                times.sorted()
+            } finally { extractor.release() }
+            val sourceAudio = sourcePackets.map { it.timeUs }
+            assertEquals("Fixture must contain every B-frame sample", 24, sourceVideo.size)
             for (fps in listOf(6, 24)) {
                 val output = File(dir, "offset-$fps.mp4")
                 MediaBackend.newJob().use { job ->
