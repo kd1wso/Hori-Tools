@@ -2,7 +2,17 @@
 
 Public API: `hori_engine::modules::images`. `convert`, `inspect`, `convert_batch`,
 `extract_gif_frames`, and `read_bounded` operate on validated bytes, not filenames.
-The parent integration owns engine routing and Android settings.
+The file engine exposes 25 image routes through JNI. Kotlin `ConversionOptions.image`
+selects quality, preset, dimensions, aspect ratio, rotation, orientation correction
+and background. Results include fidelity warnings. Engine metadata also exposes
+all ten format capabilities, including unsupported decode/encode directions.
+
+Routes: PNG to JPEG/WebP/AVIF/BMP/GIF/TIFF/ICO; JPEG to PNG/WebP/AVIF/BMP;
+WebP to PNG/JPEG/AVIF; BMP to PNG/JPEG; GIF to its first PNG frame;
+TIFF to PNG/JPEG; ICO to PNG; SVG to PNG/JPEG/WebP/BMP/AVIF.
+GIF all-frame extraction and batch callbacks are Rust APIs; the unified Android
+multi-output workflow remains pending. They must not be confused with the
+single-output `gif.png` route.
 
 PNG, JPEG, WebP, BMP, GIF, TIFF and ICO are decoded and encoded with Rust image
 codecs. AVIF encoding uses ravif; AVIF decoding and both HEIC/HEIF directions are
@@ -42,3 +52,5 @@ Actions. Tests generate real encoded fixtures and check decode/encode pairs,
 transparency, sizing, rotation, JPEG quality, SVG alpha, AVIF signature, unsupported
 codecs, batch partial failure, frame timing and resource limits.
 Resource limits are hard engine ceilings: callers can only reduce defaults, never raise them. Settings and limit fields serialize in camelCase for the JNI JSON protocol.
+
+Initial standalone image validation: [Actions run 47550957963](https://github.com/kd1wso/Hori-Tools/actions/runs/47550957963) passed formatting, strict Clippy and nine image tests. Subsequent integration adds route-wide file-engine tests, further resource/transparency regressions and Android settings tests; final evidence belongs in PROGRESS.md.
