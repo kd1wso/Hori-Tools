@@ -153,6 +153,7 @@ pub enum ImageError {
     InvalidInput(String),
     InvalidOptions(String),
     ResourceLimit(String),
+    OutputLimit(String),
     UnsupportedCodec(ImageFormat),
     Codec(String),
     Cancelled,
@@ -319,12 +320,18 @@ fn svg_tree(input: &[u8]) -> Result<resvg::usvg::Tree, ImageError> {
         "<!ENTITY",
         "<!DOCTYPE",
         "<filter",
+        ":filter",
+        ":image",
+        ":text",
+        "<style",
+        ":style",
+        "url(",
     ]
     .iter()
     .any(|s| text.contains(s))
     {
         return Err(ImageError::InvalidInput(
-            "SVG text, image resources, DTD and filters are unsupported".into(),
+            "SVG text, image resources, DTD, stylesheets, URL references and filters are unsupported".into(),
         ));
     }
     resvg::usvg::Tree::from_data(input, &resvg::usvg::Options::default())
@@ -472,10 +479,12 @@ fn transform(mut img: DynamicImage, o: &ImageOptions) -> Result<DynamicImage, Im
 struct BoundedOutput {
     inner: Cursor<Vec<u8>>,
     max: u64,
+    exceeded: bool,
 }
 impl Write for BoundedOutput {
     fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
         if self.inner.position().saturating_add(b.len() as u64) > self.max {
+            self.exceeded = true;
             return Err(std::io::Error::other("Output byte limit"));
         }
         self.inner.write(b)
@@ -488,6 +497,7 @@ impl Seek for BoundedOutput {
     fn seek(&mut self, p: SeekFrom) -> std::io::Result<u64> {
         let n = self.inner.seek(p)?;
         if n > self.max {
+            self.exceeded = true;
             return Err(std::io::Error::other("Output seek limit"));
         }
         Ok(n)
@@ -514,7 +524,9 @@ fn encode(img: DynamicImage, f: ImageFormat, o: &ImageOptions) -> Result<ImageOu
     let mut out = BoundedOutput {
         inner: Cursor::new(Vec::new()),
         max: o.limits.max_output_bytes,
+        exceeded: false,
     };
+    let encoded = (|| -> Result<(), ImageError> {
     if f == ImageFormat::Jpeg {
         let mut rgb = image::RgbImage::new(width, height);
         for (x, y, p) in img.to_rgba8().enumerate_pixels() {
@@ -553,6 +565,12 @@ fn encode(img: DynamicImage, f: ImageFormat, o: &ImageOptions) -> Result<ImageOu
         }
         DynamicImage::ImageRgba8(img.to_rgba8()).write_to(&mut out, f.codec()?)?;
     }
+    Ok(())
+    })();
+    if out.exceeded {
+        return Err(ImageError::OutputLimit("Encoded image exceeds output byte limit".into()));
+    }
+    encoded?;
     let bytes = out.inner.into_inner();
     Ok(ImageOutput {
         metadata: ImageMetadata {
@@ -600,6 +618,7 @@ where
     F: FnMut(usize, Result<ImageOutput, ImageError>),
     C: FnMut() -> bool,
 {
+    validate_options(options)?;
     if inputs.len() > options.limits.max_batch_items {
         return Err(limit("Batch item limit"));
     }
@@ -648,7 +667,7 @@ where
         let output = encode(img, ImageFormat::Png, options)?;
         total = total.saturating_add(output.bytes.len() as u64);
         if total > options.limits.max_output_bytes {
-            return Err(limit("Aggregate frame output limit"));
+            return Err(ImageError::OutputLimit("Aggregate frame output limit".into()));
         }
         on_frame(ImageFrame {
             index: count,
