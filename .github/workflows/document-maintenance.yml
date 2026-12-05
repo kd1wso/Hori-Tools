@@ -1,0 +1,42 @@
+name: Document maintenance
+on:
+  push:
+    branches: [development/stage4-documents]
+    paths:
+      - 'native/crates/hori-engine/src/modules/documents*'
+      - 'native/crates/hori-engine/src/modules/document/**'
+      - 'native/crates/hori-engine/tests/documents.rs'
+      - 'native/crates/hori-engine/Cargo.toml'
+      - '.github/workflows/document-maintenance.yml'
+permissions:
+  contents: read
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/development/stage4-documents'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: development/stage4-documents
+      - name: Generate lockfile and document formatting
+        run: |
+          cd native
+          cargo generate-lockfile
+          rustfmt --edition 2021 crates/hori-engine/src/modules/documents.rs
+          if [ -f crates/hori-engine/tests/documents.rs ]; then rustfmt --edition 2021 crates/hori-engine/tests/documents.rs; fi
+          cd ..
+          git add native/Cargo.lock native/crates/hori-engine/src/modules/documents.rs
+          if [ -d native/crates/hori-engine/src/modules/document ]; then git add native/crates/hori-engine/src/modules/document; fi
+          if [ -f native/crates/hori-engine/tests/documents.rs ]; then git add native/crates/hori-engine/tests/documents.rs; fi
+          if ! git diff --cached --quiet; then
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'chore(documents): generate lockfile and rustfmt on hosted runner'
+            git push origin HEAD:development/stage4-documents
+          fi
+      - name: Strict Rust checks
+        working-directory: native
+        run: |
+          cargo fmt --all --check
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+          cargo test --locked --workspace
