@@ -7,8 +7,11 @@ fn convert(id: &str, input: &[u8]) -> Vec<u8> {
     let output = dir.path().join("result");
     std::fs::write(&source, input).unwrap();
     let request = hori_engine::ConversionRequest {
-        converter_id: id.into(), input: source, output: output.clone(),
-        limits: Default::default(), options: Default::default(),
+        converter_id: id.into(),
+        input: source,
+        output: output.clone(),
+        limits: Default::default(),
+        options: Default::default(),
     };
     hori_engine::ConversionEngine::new()
         .convert(&request, &CancellationToken::default(), |_| {})

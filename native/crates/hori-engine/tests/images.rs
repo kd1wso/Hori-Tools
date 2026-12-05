@@ -263,13 +263,29 @@ fn limits_cannot_be_raised_and_options_use_camel_case() {
 fn every_encoder_reports_output_limit() {
     let source = png();
     let options = ImageOptions {
-        limits: ImageLimits { max_output_bytes: 8, ..Default::default() },
+        limits: ImageLimits {
+            max_output_bytes: 8,
+            ..Default::default()
+        },
         ..Default::default()
     };
-    for format in [ImageFormat::Png, ImageFormat::Jpeg, ImageFormat::Webp,
-        ImageFormat::Bmp, ImageFormat::Gif, ImageFormat::Tiff,
-        ImageFormat::Ico, ImageFormat::Avif] {
-        assert!(matches!(convert(&source, format, &options), Err(ImageError::OutputLimit(_))), "{format:?}");
+    for format in [
+        ImageFormat::Png,
+        ImageFormat::Jpeg,
+        ImageFormat::Webp,
+        ImageFormat::Bmp,
+        ImageFormat::Gif,
+        ImageFormat::Tiff,
+        ImageFormat::Ico,
+        ImageFormat::Avif,
+    ] {
+        assert!(
+            matches!(
+                convert(&source, format, &options),
+                Err(ImageError::OutputLimit(_))
+            ),
+            "{format:?}"
+        );
     }
 }
 
@@ -284,25 +300,46 @@ fn svg_rejects_resources_and_expansion_before_rendering() {
         r#"<rect width="2" height="2" fill="url(file:///tmp/image)"/>"#,
         r#"<text>Missing fonts are unsupported</text>"#,
     ] {
-        let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2">{body}</svg>"#);
-        assert!(matches!(convert(svg.as_bytes(), ImageFormat::Png, &ImageOptions::default()), Err(ImageError::InvalidInput(_))));
+        let svg =
+            format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2">{body}</svg>"#);
+        assert!(matches!(
+            convert(svg.as_bytes(), ImageFormat::Png, &ImageOptions::default()),
+            Err(ImageError::InvalidInput(_))
+        ));
     }
     let dtd = br#"<!DOCTYPE svg [<!ENTITY payload "expanded">]><svg xmlns="http://www.w3.org/2000/svg" width="2" height="2">&payload;</svg>"#;
-    assert!(matches!(inspect(dtd, &ImageLimits::default()), Err(ImageError::InvalidInput(_))));
+    assert!(matches!(
+        inspect(dtd, &ImageLimits::default()),
+        Err(ImageError::InvalidInput(_))
+    ));
 }
 
 #[test]
 fn batch_rejects_invalid_options_even_when_empty() {
-    let options = ImageOptions { quality: 0, ..Default::default() };
-    assert!(matches!(convert_batch(&[], ImageFormat::Png, &options, || false, |_, _| {}), Err(ImageError::InvalidOptions(_))));
+    let options = ImageOptions {
+        quality: 0,
+        ..Default::default()
+    };
+    assert!(matches!(
+        convert_batch(&[], ImageFormat::Png, &options, || false, |_, _| {}),
+        Err(ImageError::InvalidOptions(_))
+    ));
 }
 
 #[test]
 fn lossless_conversions_preserve_all_rgba_channels() {
     let source = png();
     let expected = image::load_from_memory(&source).unwrap().to_rgba8();
-    for format in [ImageFormat::Png, ImageFormat::Webp, ImageFormat::Tiff, ImageFormat::Ico] {
+    for format in [
+        ImageFormat::Png,
+        ImageFormat::Webp,
+        ImageFormat::Tiff,
+        ImageFormat::Ico,
+    ] {
         let output = convert(&source, format, &ImageOptions::default()).unwrap();
-        assert_eq!(image::load_from_memory(&output.bytes).unwrap().to_rgba8(), expected);
+        assert_eq!(
+            image::load_from_memory(&output.bytes).unwrap().to_rgba8(),
+            expected
+        );
     }
 }

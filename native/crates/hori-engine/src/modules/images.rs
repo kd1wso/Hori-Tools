@@ -527,48 +527,50 @@ fn encode(img: DynamicImage, f: ImageFormat, o: &ImageOptions) -> Result<ImageOu
         exceeded: false,
     };
     let encoded = (|| -> Result<(), ImageError> {
-    if f == ImageFormat::Jpeg {
-        let mut rgb = image::RgbImage::new(width, height);
-        for (x, y, p) in img.to_rgba8().enumerate_pixels() {
-            let a = u32::from(p[3]);
-            let mut c = [0; 3];
-            for k in 0..3 {
-                c[k] = ((u32::from(p[k]) * a + u32::from(o.background[k]) * (255 - a) + 127) / 255)
-                    as u8;
+        if f == ImageFormat::Jpeg {
+            let mut rgb = image::RgbImage::new(width, height);
+            for (x, y, p) in img.to_rgba8().enumerate_pixels() {
+                let a = u32::from(p[3]);
+                let mut c = [0; 3];
+                for k in 0..3 {
+                    c[k] = ((u32::from(p[k]) * a + u32::from(o.background[k]) * (255 - a) + 127)
+                        / 255) as u8;
+                }
+                rgb.put_pixel(x, y, image::Rgb(c));
             }
-            rgb.put_pixel(x, y, image::Rgb(c));
-        }
-        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality).encode(
-            rgb.as_raw(),
-            width,
-            height,
-            image::ExtendedColorType::Rgb8,
-        )?;
-        warnings.push(
-            "JPEG is lossy; transparency is composited onto the configured background".into(),
-        );
-    } else if f == ImageFormat::Avif {
-        image::codecs::avif::AvifEncoder::new_with_speed_quality(&mut out, 8, quality)
-            .write_image(
-                img.to_rgba8().as_raw(),
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality).encode(
+                rgb.as_raw(),
                 width,
                 height,
-                image::ExtendedColorType::Rgba8,
+                image::ExtendedColorType::Rgb8,
             )?;
-        warnings.push("AVIF is lossy; this build cannot decode AVIF".into());
-    } else {
-        if f == ImageFormat::Gif {
-            warnings.push("GIF quantizes colors and alpha; output contains one frame".into());
+            warnings.push(
+                "JPEG is lossy; transparency is composited onto the configured background".into(),
+            );
+        } else if f == ImageFormat::Avif {
+            image::codecs::avif::AvifEncoder::new_with_speed_quality(&mut out, 8, quality)
+                .write_image(
+                    img.to_rgba8().as_raw(),
+                    width,
+                    height,
+                    image::ExtendedColorType::Rgba8,
+                )?;
+            warnings.push("AVIF is lossy; this build cannot decode AVIF".into());
+        } else {
+            if f == ImageFormat::Gif {
+                warnings.push("GIF quantizes colors and alpha; output contains one frame".into());
+            }
+            if f == ImageFormat::Webp {
+                warnings.push("WebP output is lossless; quality setting does not apply".into());
+            }
+            DynamicImage::ImageRgba8(img.to_rgba8()).write_to(&mut out, f.codec()?)?;
         }
-        if f == ImageFormat::Webp {
-            warnings.push("WebP output is lossless; quality setting does not apply".into());
-        }
-        DynamicImage::ImageRgba8(img.to_rgba8()).write_to(&mut out, f.codec()?)?;
-    }
-    Ok(())
+        Ok(())
     })();
     if out.exceeded {
-        return Err(ImageError::OutputLimit("Encoded image exceeds output byte limit".into()));
+        return Err(ImageError::OutputLimit(
+            "Encoded image exceeds output byte limit".into(),
+        ));
     }
     encoded?;
     let bytes = out.inner.into_inner();
@@ -667,7 +669,9 @@ where
         let output = encode(img, ImageFormat::Png, options)?;
         total = total.saturating_add(output.bytes.len() as u64);
         if total > options.limits.max_output_bytes {
-            return Err(ImageError::OutputLimit("Aggregate frame output limit".into()));
+            return Err(ImageError::OutputLimit(
+                "Aggregate frame output limit".into(),
+            ));
         }
         on_frame(ImageFrame {
             index: count,

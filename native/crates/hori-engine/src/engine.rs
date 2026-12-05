@@ -177,8 +177,12 @@ impl ConversionEngine {
         let mut options = request.options.clone();
         if converter.input_mime.starts_with("image/") {
             let image = options.image.get_or_insert_with(Default::default);
-            image.limits.max_output_bytes = image.limits.max_output_bytes.min(request.limits.output_bytes);
-            image.limits.max_input_bytes = image.limits.max_input_bytes.min(request.limits.input_bytes);
+            image.limits.max_output_bytes = image
+                .limits
+                .max_output_bytes
+                .min(request.limits.output_bytes);
+            image.limits.max_input_bytes =
+                image.limits.max_input_bytes.min(request.limits.input_bytes);
         }
         let converted = converter.execute(&bytes, &mut writer, cancel, &options);
         let output_bytes = writer.written;

@@ -105,16 +105,25 @@ fn output_budget_and_wrong_family_options_leave_no_files() {
     let input = dir.path().join("input");
     fs::write(&input, png()).unwrap();
     let mut request = ConversionRequest {
-        converter_id: "png.jpeg".into(), input, output: dir.path().join("result"),
-        limits: Limits { output_bytes: 8, ..Default::default() },
+        converter_id: "png.jpeg".into(),
+        input,
+        output: dir.path().join("result"),
+        limits: Limits {
+            output_bytes: 8,
+            ..Default::default()
+        },
         options: ConversionOptions::default(),
     };
-    let error = ConversionEngine::new().convert(&request, &CancellationToken::default(), |_| {}).unwrap_err();
+    let error = ConversionEngine::new()
+        .convert(&request, &CancellationToken::default(), |_| {})
+        .unwrap_err();
     assert_eq!(error.code, ErrorCode::OutputLimit);
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     request.limits = Limits::default();
     request.options.document = Some(Default::default());
-    let error = ConversionEngine::new().convert(&request, &CancellationToken::default(), |_| {}).unwrap_err();
+    let error = ConversionEngine::new()
+        .convert(&request, &CancellationToken::default(), |_| {})
+        .unwrap_err();
     assert_eq!(error.code, ErrorCode::InvalidRequest);
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
 }
