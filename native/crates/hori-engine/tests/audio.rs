@@ -200,3 +200,31 @@ fn limits_cancellation_and_publication_safety() {
     );
     assert_eq!(std::fs::read(&output).unwrap(), b"keep");
 }
+
+#[test]
+fn independent_aiff_fixture_and_sound_chunk_constraints() {
+    // Hand-authored classic AIFF: mono, two frames, 44100 Hz, samples -32768/32767.
+    // 80-bit rate = 0x400e ac44000000000000, independent of production encoder.
+    let fixture = b"FORM\x00\x00\x00\x32AIFFCOMM\x00\x00\x00\x12\x00\x01\x00\x00\x00\x02\x00\x10\x40\x0e\xac\x44\x00\x00\x00\x00\x00\x00SSND\x00\x00\x00\x0c\x00\x00\x00\x00\x00\x00\x00\x00\x80\x00\x7f\xff";
+    let token = CancellationToken::default();
+    let info = inspect_audio(fixture, &token).unwrap();
+    assert_eq!(info.sample_rate, 44100);
+    assert_eq!(info.frames, 2);
+    assert_eq!(info.channels, 1);
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("independent.aiff");
+    let output = dir.path().join("decoded.wav");
+    std::fs::write(&input, fixture).unwrap();
+    ConversionEngine::new()
+        .convert(&request("aiff-to-wav", &input, &output), &token, |_| {})
+        .unwrap();
+    assert_eq!(
+        std::fs::read(output).unwrap(),
+        wav(1, 44100, &[i16::MIN, i16::MAX])
+    );
+    for offset in [49, 53] {
+        let mut invalid = fixture.to_vec();
+        invalid[offset] = 1;
+        assert!(inspect_audio(&invalid, &token).is_err());
+    }
+}
