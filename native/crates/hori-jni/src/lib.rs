@@ -18,7 +18,10 @@ pub extern "system" fn Java_com_horitools_core_nativebridge_NativeBindings_engin
             }
         },
         _ => {
-            let _ = env.throw_new("java/lang/IllegalStateException", "Engine initialization failed");
+            let _ = env.throw_new(
+                "java/lang/IllegalStateException",
+                "Engine initialization failed",
+            );
             std::ptr::null_mut()
         }
     }
