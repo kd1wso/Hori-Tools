@@ -173,7 +173,7 @@ impl ConversionEngine {
             exceeded: false,
             cancel,
         };
-        let converted = (converter.run)(&bytes, &mut writer, cancel);
+        let converted = converter.execute(&bytes, &mut writer, cancel, &request.options);
         let output_bytes = writer.written;
         let exceeded = writer.exceeded;
         cancel.check()?;
@@ -183,7 +183,7 @@ impl ConversionEngine {
                 "Output limit exceeded",
             ));
         }
-        converted?;
+        let warnings = converted?;
         progress(Progress {
             stage: ProgressStage::Validating,
             bytes: 0,
@@ -209,7 +209,7 @@ impl ConversionEngine {
                 bytes: actual.len() as u64,
             });
         }
-        converter.validate(&bytes, &actual, cancel)?;
+        converter.validate(&bytes, &actual, cancel, &request.options)?;
         temporary.as_file_mut().sync_all()?;
         progress(Progress {
             stage: ProgressStage::Committing,
@@ -237,6 +237,7 @@ impl ConversionEngine {
             output: request.output.clone(),
             input_bytes: bytes.len() as u64,
             output_bytes,
+            warnings,
         })
     }
 }

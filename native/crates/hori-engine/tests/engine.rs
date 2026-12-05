@@ -13,6 +13,7 @@ fn fixture(source: &[u8], converter: &str) -> (TempDir, ConversionRequest) {
         input,
         output: directory.path().join("result"),
         limits: Limits::default(),
+        options: ConversionOptions::default(),
     };
     (directory, request)
 }
@@ -36,7 +37,10 @@ fn detection_uses_signatures_and_parsing() {
         (&b"\x00\x00\x01\x00"[..], ContentKind::Ico),
         (&b"\x00\x00\x00\x18ftypavif"[..], ContentKind::Avif),
         (&b"\x00\x00\x00\x18ftypheic"[..], ContentKind::Heif),
-        (&b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>"[..], ContentKind::Svg),
+        (
+            &b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>"[..],
+            ContentKind::Svg,
+        ),
         (&b"PK\x03\x04"[..], ContentKind::Zip),
         (&b"RIFF1234WAVE"[..], ContentKind::Wav),
         (&b"RIFF1234WEBP"[..], ContentKind::Webp),
@@ -58,12 +62,16 @@ fn detection_uses_signatures_and_parsing() {
 fn capabilities_are_real_and_schema_stays_compatible() {
     let info = engine_info();
     let ids: Vec<_> = info.capabilities.iter().map(|c| c.id.as_str()).collect();
-    assert_eq!(ids, ["text.html", "json.pretty", "json.minify"]);
+    for required in ["text.html", "json.pretty", "json.minify", "png.jpeg", "svg.png"] {
+        assert!(ids.contains(&required));
+    }
+    let unique: std::collections::HashSet<_> = ids.iter().collect();
+    assert_eq!(unique.len(), ids.len());
     let json = serde_json::to_value(info).unwrap();
     assert_eq!(json["protocolVersion"], 1);
     assert!(json["engineVersion"].is_string());
     assert_eq!(json["capabilities"][0]["inputMime"], "text/plain");
-    assert!(modules::images::capabilities().is_empty());
+    assert!(!modules::images::capabilities().is_empty());
     assert!(modules::audio::capabilities().is_empty());
     assert!(modules::video::capabilities().is_empty());
     assert!(modules::archives::capabilities().is_empty());
@@ -98,6 +106,7 @@ fn json_pretty_minify_roundtrip_and_progress() {
         input: request.output,
         output: directory.path().join("compact"),
         limits: Limits::default(),
+        options: ConversionOptions::default(),
     };
     run(&second).unwrap();
     let original: serde_json::Value =
@@ -246,6 +255,7 @@ fn json_preserves_number_tokens_and_object_order() {
         input: request.output,
         output: directory.path().join("compact"),
         limits: Limits::default(),
+        options: ConversionOptions::default(),
     };
     run(&second).unwrap();
     assert_eq!(fs::read_to_string(second.output).unwrap(), source);

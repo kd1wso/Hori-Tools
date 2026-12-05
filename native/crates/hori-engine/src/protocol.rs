@@ -29,6 +29,15 @@ pub struct ConversionRequest {
     pub output: PathBuf,
     #[serde(default)]
     pub limits: Limits,
+    #[serde(default)]
+    pub options: ConversionOptions,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConversionOptions {
+    pub image: Option<crate::modules::images::ImageOptions>,
+    pub document: Option<crate::modules::documents::DocumentOptions>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -54,6 +63,8 @@ pub struct ConversionResult {
     pub output: PathBuf,
     pub input_bytes: u64,
     pub output_bytes: u64,
+    #[serde(default)]
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

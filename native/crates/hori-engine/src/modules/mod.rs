@@ -4,6 +4,7 @@ pub mod audio;
 pub mod data;
 pub mod documents;
 pub mod images;
+mod image_routing;
 pub mod video;
 
 use std::io::Write;
@@ -20,6 +21,35 @@ pub(crate) struct Converter {
 }
 
 impl Converter {
+    pub fn execute(
+        &self,
+        input: &[u8],
+        output: &mut dyn Write,
+        cancel: &CancellationToken,
+        options: &crate::ConversionOptions,
+    ) -> Result<Vec<String>, EngineError> {
+        if self.input_mime.starts_with("image/") {
+            if options.document.is_some() {
+                return Err(EngineError::new(ErrorCode::InvalidRequest, "Document options on an image route"));
+            }
+            return image_routing::run(self.id, input, output, cancel,
+                &options.image.clone().unwrap_or_default());
+        }
+        if documents::capabilities().iter().any(|route| route.id == self.id) {
+            if options.image.is_some() {
+                return Err(EngineError::new(ErrorCode::InvalidRequest, "Image options on a document route"));
+            }
+            let result = documents::convert_document(self.id, input,
+                &options.document.clone().unwrap_or_default(), cancel)?;
+            output.write_all(&result.bytes)?;
+            return Ok(result.warnings);
+        }
+        if options.image.is_some() || options.document.is_some() {
+            return Err(EngineError::new(ErrorCode::InvalidRequest, "Options unsupported for this route"));
+        }
+        (self.run)(input, output, cancel)?;
+        Ok(Vec::new())
+    }
     /// Validate the bytes read back from disk against the converter's exact
     /// deterministic serialization. Comparison writes allocate no output buffer.
     pub fn validate(
@@ -27,6 +57,7 @@ impl Converter {
         input: &[u8],
         actual: &[u8],
         cancel: &CancellationToken,
+        options: &crate::ConversionOptions,
     ) -> Result<(), EngineError> {
         cancel.check()?;
         let mut comparison = ComparisonWriter {
@@ -34,7 +65,7 @@ impl Converter {
             position: 0,
             cancel,
         };
-        let result = (self.run)(input, &mut comparison, cancel);
+        let result = self.execute(input, &mut comparison, cancel, options);
         cancel.check()?;
         if result.is_err() || comparison.position != actual.len() {
             return Err(EngineError::new(
@@ -57,7 +88,7 @@ impl Converter {
 pub(crate) fn registry() -> Vec<Converter> {
     let mut routes = Vec::new();
     routes.extend(documents::converters());
-    routes.extend(images::converters());
+    routes.extend(image_routing::converters());
     routes.extend(audio::converters());
     routes.extend(video::converters());
     routes.extend(archives::converters());
