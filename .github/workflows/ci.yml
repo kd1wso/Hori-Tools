@@ -1,0 +1,65 @@
+name: Android foundation
+on:
+  push:
+    branches: [main, 'development/**']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
+        with:
+          gradle-version: '8.13'
+      - name: Install native and Android toolchains
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358'
+          rustup show
+      - name: Rust format, lint and tests
+        working-directory: native
+        run: |
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+      - name: Build ARM64 JNI
+        working-directory: native
+        run: |
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
+          export RUSTFLAGS='-C link-arg=-Wl,-z,max-page-size=16384'
+          cargo build --release --target aarch64-linux-android -p hori-jni
+          mkdir -p ../core/nativebridge/src/main/jniLibs/arm64-v8a
+          cp target/aarch64-linux-android/release/libhori_jni.so ../core/nativebridge/src/main/jniLibs/arm64-v8a/
+      - name: Android build and checks
+        run: ./gradlew :app:assembleDebug testDebugUnitTest lintDebug --stacktrace
+      - name: Verify packaged native library
+        run: unzip -l app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libhori_jni.so'
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: Hori-Tools-debug-${{ github.sha }}
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        if: failure()
+        with:
+          name: diagnostics-${{ github.sha }}
+          path: '**/build/reports/'
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        if: always()
+        with:
+          name: generated-contracts-${{ github.sha }}
+          path: |
+            core/data/schemas/
+            native/Cargo.lock
+          if-no-files-found: warn

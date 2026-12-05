@@ -1,0 +1,2 @@
+-keep class com.horitools.core.nativebridge.NativeBindings { *; }
+-keep class com.horitools.core.nativebridge.NativeProgressCallback { *; }

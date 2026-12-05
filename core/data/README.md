@@ -1,0 +1,9 @@
+# Data foundation
+
+Create one `AppContainer(applicationContext)` in the application's composition root and pass its interfaces to consumers. Room uses suspend DAO methods and observable queries; no main-thread database access or destructive migration fallback is enabled. History records terminal outcomes only and does not execute conversions. Save failures propagate to the caller.
+
+The SAF reader accepts an already-granted `content://` URI. The UI must obtain the URI with the system picker and, if long-lived access is needed, explicitly take only the persistable permissions offered by that result. Metadata reads neither open the payload nor treat content URIs as paths. Unknown name, MIME type and size remain null. The reader consumes only the first row of a two-column projection, bounds URI/name/MIME lengths, runs on IO, closes the cursor, maps provider failures to domain errors, and forwards cancellation to the query's CancellationSignal. Provider IPC and MIME lookup cannot be given a guaranteed deadline; metadata field checks do not impose a memory quota on a remote provider's cursor implementation. A successful metadata read does not prove that the file bytes are readable or validate their format.
+
+Room 2.7.1 exports versioned schemas under this module's `schemas` directory during the remote build. The first Actions build must collect and commit the generated version-1 schema before introducing a migration. No generated schema or successful build is claimed by this source-only commit.
+
+Integration: include `:core:domain` and `:core:data` in settings, declare root KSP plugin `2.1.21-2.0.1` (apply false), and add both projects to app dependencies. Remote Actions should compile/KSP/lint the integrated app. Device verification should cover Room round-trip/upsert/order/delete, revoked/missing SAF access, unknown metadata, provider cancellation, and oversized fields. No local verification has been run.
