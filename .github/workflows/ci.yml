@@ -41,7 +41,7 @@ jobs:
           mkdir -p ../core/nativebridge/src/main/jniLibs/arm64-v8a
           cp target/aarch64-linux-android/release/libhori_jni.so ../core/nativebridge/src/main/jniLibs/arm64-v8a/
       - name: Android build and checks
-        run: ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug --stacktrace
+        run: ./gradlew :app:assembleDebug testDebugUnitTest lintDebug --stacktrace
       - name: Verify packaged native library
         run: unzip -l app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libhori_jni.so'
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
@@ -54,3 +54,11 @@ jobs:
         with:
           name: diagnostics-${{ github.sha }}
           path: '**/build/reports/'
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        if: always()
+        with:
+          name: generated-contracts-${{ github.sha }}
+          path: |
+            core/data/schemas/
+            native/Cargo.lock
+          if-no-files-found: warn

@@ -5,3 +5,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "HoriTools"
 include(":app", ":core:model", ":core:nativebridge")
+include(":core:domain", ":core:data")
