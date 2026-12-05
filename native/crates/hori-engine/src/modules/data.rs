@@ -117,10 +117,9 @@ fn parse(source: &str, cancel: &CancellationToken, depth: usize) -> Result<Json,
             "JSON nesting limit exceeded",
         ));
     }
-    let source = source.trim();
-    let invalid = |error: serde_json::Error| {
-        EngineError::new(ErrorCode::InvalidInput, error.to_string())
-    };
+    let source = source.trim_matches([' ', '\t', '\r', '\n']);
+    let invalid =
+        |error: serde_json::Error| EngineError::new(ErrorCode::InvalidInput, error.to_string());
     let value = match source.as_bytes().first() {
         Some(b'{') => {
             let mut deserializer = serde_json::Deserializer::from_str(source);
