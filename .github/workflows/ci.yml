@@ -31,14 +31,14 @@ jobs:
         working-directory: native
         run: |
           cargo fmt --all --check
-          cargo clippy --workspace --all-targets -- -D warnings
-          cargo test --workspace
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+          cargo test --locked --workspace
       - name: Build ARM64 JNI
         working-directory: native
         run: |
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
           export RUSTFLAGS='-C link-arg=-Wl,-z,max-page-size=16384'
-          cargo build --release --target aarch64-linux-android -p hori-jni
+          cargo build --locked --release --target aarch64-linux-android -p hori-jni
           mkdir -p ../core/nativebridge/src/main/jniLibs/arm64-v8a
           cp target/aarch64-linux-android/release/libhori_jni.so ../core/nativebridge/src/main/jniLibs/arm64-v8a/
       - name: Build x86_64 JNI for emulator tests
@@ -46,7 +46,7 @@ jobs:
         run: |
           export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android26-clang"
           export RUSTFLAGS='-C link-arg=-Wl,-z,max-page-size=16384'
-          cargo build --release --target x86_64-linux-android -p hori-jni
+          cargo build --locked --release --target x86_64-linux-android -p hori-jni
           mkdir -p ../core/nativebridge/src/main/jniLibs/x86_64
           cp target/x86_64-linux-android/release/libhori_jni.so ../core/nativebridge/src/main/jniLibs/x86_64/
       - name: Enable KVM access

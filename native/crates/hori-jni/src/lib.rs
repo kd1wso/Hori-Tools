@@ -9,7 +9,10 @@ use jni::JNIEnv;
 use serde_json::{json, Value};
 
 // Every exported entry is enclosed, including registry and JNI allocation operations.
-fn boundary<T: Default>(env: &mut JNIEnv, action: impl FnOnce(&mut JNIEnv) -> Result<T, String>) -> T {
+fn boundary<T: Default>(
+    env: &mut JNIEnv,
+    action: impl FnOnce(&mut JNIEnv) -> Result<T, String>,
+) -> T {
     let result = catch_unwind(AssertUnwindSafe(|| action(env)));
     match result {
         Ok(Ok(value)) => value,
@@ -83,7 +86,7 @@ pub extern "system" fn Java_com_horitools_core_nativebridge_NativeBindings_conve
 ) -> jstring {
     boundary(&mut env, |env| {
         let outcome = catch_unwind(AssertUnwindSafe(|| convert(env, handle, request, callback)))
-        .unwrap_or_else(|_| error("internal", "Native conversion panic contained"));
+            .unwrap_or_else(|_| error("internal", "Native conversion panic contained"));
         env.new_string(outcome.to_string())
             .map(|value| value.into_raw())
             .map_err(|e| e.to_string())
