@@ -1,5 +1,9 @@
 package com.horitools.core.nativebridge
 
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMuxer
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
@@ -98,6 +102,315 @@ class MediaBackendTest {
             assertThrows(IllegalArgumentException::class.java) { MediaBackend.AudioSettings(MediaBackend.AudioFormat.AAC) }
         } finally { dir.deleteRecursively() }
     }
+    private fun videoFixture(dir: File, asset: String = "media-fixture.mp4"): File = File(dir, asset).also { input ->
+        InstrumentationRegistry.getInstrumentation().context.assets.open(asset).use { source ->
+            input.outputStream().use { source.copyTo(it) }
+        }
+    }
+
+    private data class Packet(val timeUs: Long, val bytes: ByteArray)
+    private fun audioPackets(file: File): List<Packet> {
+        val extractor = MediaExtractor()
+        try {
+            extractor.setDataSource(file.absolutePath)
+            val track = (0 until extractor.trackCount).single {
+                extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)!!.startsWith("audio/")
+            }
+            extractor.selectTrack(track)
+            val buffer = ByteBuffer.allocate(1024 * 1024)
+            val packets = mutableListOf<Packet>()
+            while (true) {
+                buffer.clear()
+                val size = extractor.readSampleData(buffer, 0)
+                if (size < 0) break
+                val bytes = ByteArray(size)
+                buffer.position(0)
+                buffer.get(bytes)
+                packets += Packet(extractor.sampleTime, bytes)
+                extractor.advance()
+            }
+            assertTrue("Audio must contain packets", packets.isNotEmpty())
+            return packets
+        } finally { extractor.release() }
+    }
+
+    private data class DecodedTrack(val mime: String, val timestamps: List<Long>)
+    /** Drain every track to decoder EOS, including delayed frames, with a bounded stall timeout. */
+    private fun decodeAllTracks(file: File, width: Int, height: Int): List<DecodedTrack> {
+        val probe = MediaExtractor()
+        val count = try {
+            probe.setDataSource(file.absolutePath)
+            probe.trackCount
+        } finally { probe.release() }
+        return (0 until count).map { track ->
+            val extractor = MediaExtractor()
+            var decoder: MediaCodec? = null
+            try {
+                extractor.setDataSource(file.absolutePath)
+                val format = extractor.getTrackFormat(track)
+                val mime = format.getString(MediaFormat.KEY_MIME)!!
+                val video = mime.startsWith("video/")
+                assertTrue("Unexpected track: $mime", video || mime.startsWith("audio/"))
+                extractor.selectTrack(track)
+                val codec = MediaCodec.createDecoderByType(mime)
+                decoder = codec
+                codec.configure(format, null, null, 0)
+                codec.start()
+                var inputEnded = false
+                var outputEnded = false
+                var lastActivity = System.nanoTime()
+                val timestamps = mutableListOf<Long>()
+                val info = MediaCodec.BufferInfo()
+                while (!outputEnded) {
+                    assertTrue("Decoder stalled before EOS for $mime", System.nanoTime() - lastActivity < 30_000_000_000L)
+                    if (!inputEnded) {
+                        val index = codec.dequeueInputBuffer(10_000)
+                        if (index >= 0) {
+                            val buffer = codec.getInputBuffer(index)!!
+                            buffer.clear()
+                            val size = extractor.readSampleData(buffer, 0)
+                            if (size < 0) {
+                                codec.queueInputBuffer(index, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                inputEnded = true
+                            } else {
+                                codec.queueInputBuffer(index, 0, size, extractor.sampleTime, 0)
+                                extractor.advance()
+                            }
+                            lastActivity = System.nanoTime()
+                        }
+                    }
+                    val index = codec.dequeueOutputBuffer(info, 10_000)
+                    if (index >= 0) {
+                        if (info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
+                            assertTrue("Nonmonotonic decoded timestamps for $mime",
+                                timestamps.isEmpty() || info.presentationTimeUs > timestamps.last())
+                            timestamps += info.presentationTimeUs
+                            assertNotNull("Decoded bytes missing", codec.getOutputBuffer(index))
+                        }
+                        outputEnded = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                        codec.releaseOutputBuffer(index, false)
+                        lastActivity = System.nanoTime()
+                    } else if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                        if (video) {
+                            val decodedFormat = codec.outputFormat
+                            // Some codecs expose aligned buffers with a crop rectangle for visible pixels.
+                            val visibleWidth = if (decodedFormat.containsKey("crop-right") && decodedFormat.containsKey("crop-left"))
+                                decodedFormat.getInteger("crop-right") - decodedFormat.getInteger("crop-left") + 1
+                                else decodedFormat.getInteger(MediaFormat.KEY_WIDTH)
+                            val visibleHeight = if (decodedFormat.containsKey("crop-bottom") && decodedFormat.containsKey("crop-top"))
+                                decodedFormat.getInteger("crop-bottom") - decodedFormat.getInteger("crop-top") + 1
+                                else decodedFormat.getInteger(MediaFormat.KEY_HEIGHT)
+                            assertEquals(width, visibleWidth)
+                            assertEquals(height, visibleHeight)
+                        }
+                        lastActivity = System.nanoTime()
+                    }
+                }
+                assertTrue("Decoder produced no frames for $mime", timestamps.isNotEmpty())
+                DecodedTrack(mime, timestamps)
+            } finally {
+                try { decoder?.release() } finally { extractor.release() }
+            }
+        }
+    }
+
+    @Test fun videoTranscodeDownsizesAndChangesFrameRateWithoutLosingAudioOrDuration() {
+        val dir = directory()
+        try {
+            val input = videoFixture(dir)
+            val before = MediaBackend.newJob().use { it.inspect(input) }
+            val sourceVideo = before.streams.single { it.type == "video" }
+            val sourceAudio = before.streams.single { it.type == "audio" }
+            assertEquals(160, sourceVideo.width)
+            assertEquals(120, sourceVideo.height)
+            assertEquals(12.0, sourceVideo.frameRate, 0.01)
+            val sourcePackets = audioPackets(input)
+            // Same rate, frame dropping, frame duplication and a non-integral ratio to the source.
+            for (fps in listOf(12, 6, 24, 17)) {
+                val output = File(dir, "scaled-$fps.mp4")
+                MediaBackend.newJob().use { job ->
+                    job.transcodeVideo(input, output, MediaBackend.VideoSettings(80, 60, 256_000, fps, true))
+                    assertEquals(100, job.progressPercent)
+                    val after = job.inspect(output)
+                    assertTrue(after.format.split(',').contains("mp4"))
+                    assertEquals(2, after.streams.size)
+                    val video = after.streams.single { it.type == "video" }
+                    val audio = after.streams.single { it.type == "audio" }
+                    assertEquals("mpeg4", video.codec)
+                    assertEquals(80, video.width)
+                    assertEquals(60, video.height)
+                    assertEquals(fps.toDouble(), video.frameRate, 0.01)
+                    assertTrue("Missing encoded bitrate", video.bitrate > 0)
+                    assertEquals(sourceAudio.codec, audio.codec)
+                    assertEquals(sourceAudio.sampleRate, audio.sampleRate)
+                    assertEquals(sourceAudio.channels, audio.channels)
+                    assertTrue("Duration changed: ${after.durationUs}", abs(after.durationUs - before.durationUs) < 200_000)
+                    assertTrue("A/V start offset changed", abs((video.startUs - audio.startUs) -
+                        (sourceVideo.startUs - sourceAudio.startUs)) < 50_000)
+                    assertThrows(IllegalStateException::class.java) {
+                        job.transcodeVideo(input, File(dir, "reused-$fps.mp4"),
+                            MediaBackend.VideoSettings(80, 60, fps = fps, acceptLossy = true))
+                    }
+                }
+                val copiedPackets = audioPackets(output)
+                assertEquals("Audio packet count changed", sourcePackets.size, copiedPackets.size)
+                sourcePackets.zip(copiedPackets).forEach { (source, copied) ->
+                    assertArrayEquals("Audio must be copied without re-encoding", source.bytes, copied.bytes)
+                    assertTrue("Audio timestamp changed", abs(source.timeUs - copied.timeUs) < 1000)
+                }
+                val decoded = decodeAllTracks(output, 80, 60)
+                val video = decoded.single { it.mime.startsWith("video/") }.timestamps
+                val audio = decoded.single { it.mime.startsWith("audio/") }.timestamps
+                assertTrue("Incomplete video: ${video.size} frames at $fps fps", abs(video.size - 2 * fps) <= 1)
+                video.zipWithNext().forEach { (a, b) ->
+                    assertEquals("Incorrect frame cadence", 1_000_000.0 / fps, (b - a).toDouble(), 2.0)
+                }
+                assertTrue("Decoded A/V start drift", abs(video.first() - audio.first()) < 100_000)
+                assertTrue("Decoded A/V end drift", abs(video.last() + 1_000_000 / fps - audio.last()) < 150_000)
+                assertTrue("Decoded duration changed", abs(video.last() - video.first() + 1_000_000 / fps - 2_000_000) < 200_000)
+            }
+            assertFalse(dir.listFiles()!!.any { ".hori-" in it.name })
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun videoTranscodeAcceptsVideoWithoutAudio() {
+        val dir = directory()
+        try {
+            val fixture = videoFixture(dir)
+            val input = File(dir, "video-only.mp4")
+            val extractor = MediaExtractor()
+            try {
+                extractor.setDataSource(fixture.absolutePath)
+                val videoTrack = (0 until extractor.trackCount).single {
+                    extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)!!.startsWith("video/")
+                }
+                extractor.selectTrack(videoTrack)
+                val muxer = MediaMuxer(input.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+                try {
+                    val destination = muxer.addTrack(extractor.getTrackFormat(videoTrack))
+                    muxer.start()
+                    val buffer = ByteBuffer.allocate(1024 * 1024)
+                    val info = MediaCodec.BufferInfo()
+                    while (true) {
+                        buffer.clear()
+                        val size = extractor.readSampleData(buffer, 0)
+                        if (size < 0) break
+                        val flags = if (extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0)
+                            MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+                        info.set(0, size, extractor.sampleTime, flags)
+                        muxer.writeSampleData(destination, buffer, info)
+                        extractor.advance()
+                    }
+                    muxer.stop()
+                } finally { muxer.release() }
+            } finally { extractor.release() }
+            val output = File(dir, "video-only-output.mp4")
+            MediaBackend.newJob().use { job ->
+                job.transcodeVideo(input, output, MediaBackend.VideoSettings(80, 60, 256_000, 24, true))
+                assertEquals("video", job.inspect(output).streams.single().type)
+            }
+            val decoded = decodeAllTracks(output, 80, 60).single()
+            assertEquals("video/mp4v-es", decoded.mime)
+            assertEquals(48, decoded.timestamps.size)
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun videoTranscodePreservesDelayedAudioAndDrainsBFrames() {
+        val dir = directory()
+        try {
+            val input = videoFixture(dir, "media-offset.mp4")
+            val before = MediaBackend.newJob().use { it.inspect(input) }
+            val originalOffset = before.streams.single { it.type == "audio" }.startUs -
+                before.streams.single { it.type == "video" }.startUs
+            assertTrue("Fixture must have delayed audio", originalOffset in 200_000..300_000)
+            val sourcePackets = audioPackets(input)
+            val sourceDecoded = decodeAllTracks(input, 160, 120)
+            val sourceVideo = sourceDecoded.single { it.mime.startsWith("video/") }.timestamps
+            val sourceAudio = sourceDecoded.single { it.mime.startsWith("audio/") }.timestamps
+            assertEquals("Fixture B-frame decoder must drain all frames", 24, sourceVideo.size)
+            for (fps in listOf(6, 24)) {
+                val output = File(dir, "offset-$fps.mp4")
+                MediaBackend.newJob().use { job ->
+                    job.transcodeVideo(input, output, MediaBackend.VideoSettings(80, 60, 256_000, fps, true))
+                    val after = job.inspect(output)
+                    val offset = after.streams.single { it.type == "audio" }.startUs -
+                        after.streams.single { it.type == "video" }.startUs
+                    assertTrue("A/V offset was normalized away", abs(offset - originalOffset) <= 1_000_000 / fps + 30_000)
+                    assertTrue("Offset fixture duration changed", abs(after.durationUs - before.durationUs) < 200_000)
+                }
+                val copied = audioPackets(output)
+                assertEquals(sourcePackets.size, copied.size)
+                sourcePackets.zip(copied).forEach { (source, result) ->
+                    assertArrayEquals(source.bytes, result.bytes)
+                    assertTrue(abs(source.timeUs - result.timeUs) < 1000)
+                }
+                val decoded = decodeAllTracks(output, 80, 60)
+                val video = decoded.single { it.mime.startsWith("video/") }.timestamps
+                val audio = decoded.single { it.mime.startsWith("audio/") }.timestamps
+                assertTrue("B-frame tail lost", abs(video.size - 2 * fps) <= 1)
+                assertTrue("Decoded start offset changed", abs((audio.first() - video.first()) -
+                    (sourceAudio.first() - sourceVideo.first())) <= 1_000_000 / fps + 30_000)
+                val originalEndOffset = sourceAudio.last() - (sourceVideo.last() + 1_000_000 / 12)
+                val endOffset = audio.last() - (video.last() + 1_000_000 / fps)
+                assertTrue("Decoded end offset changed", abs(endOffset - originalEndOffset) <= 1_000_000 / fps + 30_000)
+            }
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun videoSettingsRejectInvalidValuesAndRequireLossyConsent() {
+        assertThrows(IllegalArgumentException::class.java) { MediaBackend.VideoSettings(80, 60) }
+        val valid = MediaBackend.VideoSettings(80, 60, acceptLossy = true)
+        for (width in listOf(Int.MIN_VALUE, 0, 1, 3, 1919, 1921, 1922, Int.MAX_VALUE))
+            assertThrows(IllegalArgumentException::class.java) { valid.copy(width = width) }
+        for (height in listOf(Int.MIN_VALUE, 0, 1, 3, 1079, 1081, 1082, Int.MAX_VALUE))
+            assertThrows(IllegalArgumentException::class.java) { valid.copy(height = height) }
+        for (bitrate in listOf(Int.MIN_VALUE, 0, 63_999, 20_000_001, Int.MAX_VALUE))
+            assertThrows(IllegalArgumentException::class.java) { valid.copy(bitrate = bitrate) }
+        for (fps in listOf(Int.MIN_VALUE, 0, 61, Int.MAX_VALUE))
+            assertThrows(IllegalArgumentException::class.java) { valid.copy(fps = fps) }
+        assertThrows(IllegalArgumentException::class.java) { valid.copy(acceptLossy = false) }
+        assertEquals(2, valid.copy(width = 2, height = 2, bitrate = 64_000, fps = 1).width)
+        assertEquals(60, valid.copy(width = 1920, height = 1080, bitrate = 20_000_000, fps = 60).fps)
+    }
+
+    @Test fun videoTranscodeFailuresNeverOverwriteOrLeavePartialOutput() {
+        val dir = directory()
+        try {
+            val input = videoFixture(dir)
+            val original = input.readBytes()
+            val settings = MediaBackend.VideoSettings(80, 60, fps = 12, acceptLossy = true)
+            val existing = File(dir, "protected.mp4").apply { writeText("keep") }
+            MediaBackend.newJob().use { job ->
+                assertThrows(IOException::class.java) { job.transcodeVideo(input, existing, settings) }
+            }
+            assertEquals("keep", existing.readText())
+            MediaBackend.newJob().use { job ->
+                assertThrows(IllegalArgumentException::class.java) { job.transcodeVideo(input, input, settings) }
+            }
+            val cancelled = File(dir, "cancelled.mp4")
+            MediaBackend.newJob().use { job ->
+                job.cancel()
+                assertThrows(IOException::class.java) { job.transcodeVideo(input, cancelled, settings) }
+                assertTrue(job.progressPercent < 100)
+            }
+            assertFalse(cancelled.exists())
+            for (bad in listOf(File(dir, "malformed.mp4").apply { writeText("not media") }, wave(dir))) {
+                val output = File(dir, "rejected-${bad.name}.mp4")
+                MediaBackend.newJob().use { job ->
+                    assertThrows(IOException::class.java) { job.transcodeVideo(bad, output, settings) }
+                }
+                assertFalse(output.exists())
+            }
+            val closed = MediaBackend.newJob()
+            closed.close()
+            assertThrows(IllegalStateException::class.java) {
+                closed.transcodeVideo(input, File(dir, "closed.mp4"), settings)
+            }
+            assertArrayEquals(original, input.readBytes())
+            assertFalse(dir.listFiles()!!.any { ".hori-" in it.name })
+        } finally { dir.deleteRecursively() }
+    }
+
     @Test fun videoRemuxThumbnailAndAudioExtraction() {
         val dir = directory()
         try {

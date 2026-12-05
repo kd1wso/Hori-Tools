@@ -1,5 +1,8 @@
 #include <jni.h>
 #include <atomic>
+#include <algorithm>
+#include <vector>
+#include <limits>
 #include <cerrno>
 #include <cmath>
 #include <cstring>
@@ -12,6 +15,8 @@
 #include <string>
 #include <unordered_map>
 #include <sys/stat.h>
+#include <sys/syscall.h>
+#include <linux/fs.h>
 #include <unistd.h>
 extern "C" {
 #include <libavformat/avformat.h>
@@ -63,7 +68,7 @@ void output(Context& c,const std::string& path,const char* format,Job& j) {
  c.temporary=path+".hori-XXXXXX"; c.fd=mkstemp(c.temporary.data()); if(c.fd<0) throw std::runtime_error("Cannot create output temporary file");
  check(avformat_alloc_output_context2(&c.out,nullptr,format,c.temporary.c_str())); c.out->interrupt_callback={interrupt,&j};c.active=&j;auto buffer=(unsigned char*)av_malloc(32768);if(!buffer)throw std::runtime_error("Allocation failed");c.out->pb=avio_alloc_context(buffer,32768,1,&c,nullptr,Context::write,Context::seek);if(!c.out->pb){av_free(buffer);throw std::runtime_error("Allocation failed");}c.out->flags|=AVFMT_FLAG_CUSTOM_IO;
 }
-void finish(Context& c,const std::string& path,Job& j){ check(av_write_trailer(c.out)); c.closeOutput(); cancelled(j);{Context verify;open(verify,c.temporary,j,2*MAX_BYTES,true);if(verify.in->nb_streams!=c.out->nb_streams)throw std::runtime_error("Output stream validation failed");for(unsigned i=0;i<c.out->nb_streams;i++){auto expected=c.out->streams[i]->codecpar;auto actual=verify.in->streams[i]->codecpar;if(actual->codec_id!=expected->codec_id||actual->codec_type!=expected->codec_type)throw std::runtime_error("Output codec validation failed");}}cancelled(j); if(link(c.temporary.c_str(),path.c_str())!=0) throw std::runtime_error("Cannot publish output without overwriting (use app private filesystem)"); if(unlink(c.temporary.c_str())==0)c.temporary.clear(); j.progress=100; }
+void finish(Context& c,const std::string& path,Job& j){ check(av_write_trailer(c.out)); c.closeOutput(); cancelled(j);{Context verify;open(verify,c.temporary,j,2*MAX_BYTES,true);if(verify.in->nb_streams!=c.out->nb_streams)throw std::runtime_error("Output stream validation failed");for(unsigned i=0;i<c.out->nb_streams;i++){auto expected=c.out->streams[i]->codecpar;auto actual=verify.in->streams[i]->codecpar;if(actual->codec_id!=expected->codec_id||actual->codec_type!=expected->codec_type)throw std::runtime_error("Output codec validation failed");if(expected->codec_type==AVMEDIA_TYPE_VIDEO&&(actual->width!=expected->width||actual->height!=expected->height))throw std::runtime_error("Output video dimensions validation failed");}}cancelled(j); if(syscall(SYS_renameat2,AT_FDCWD,c.temporary.c_str(),AT_FDCWD,path.c_str(),RENAME_NOREPLACE)!=0) throw std::runtime_error(std::string("Cannot atomically publish output without overwriting: ")+std::strerror(errno)); c.temporary.clear(); j.progress=100; }
 void remux(Context& c,const std::string& path,const std::string& format,Job& j){
  if(format!="mp4"&&format!="matroska"&&format!="mov"&&format!="avi"&&format!="webm"&&format!="mpegts") throw std::runtime_error("Unsupported remux container");
  output(c,path,format.c_str(),j);
@@ -71,13 +76,160 @@ void remux(Context& c,const std::string& path,const std::string& format,Job& j){
  av_dict_copy(&c.out->metadata,c.in->metadata,0); check(avformat_write_header(c.out,nullptr));
  int rc; while((rc=av_read_frame(c.in,c.packet))>=0){ progress(c,j,c.packet); auto src=c.in->streams[c.packet->stream_index]; auto dst=c.out->streams[c.packet->stream_index]; av_packet_rescale_ts(c.packet,src->time_base,dst->time_base); c.packet->pos=-1; check(av_interleaved_write_frame(c.out,c.packet)); av_packet_unref(c.packet); } if(rc!=AVERROR_EOF) check(rc); finish(c,path,j);
 }
-void encoded(Context& c,AVFrame* frame){ check(avcodec_send_frame(c.encoder,frame)); AVPacket* p=av_packet_alloc(); if(!p) throw std::runtime_error("Allocation failed"); int rc; while((rc=avcodec_receive_packet(c.encoder,p))>=0){ av_packet_rescale_ts(p,c.encoder->time_base,c.out->streams[0]->time_base); p->stream_index=0; int w=av_interleaved_write_frame(c.out,p); av_packet_unref(p); if(w<0){av_packet_free(&p);check(w);} } av_packet_free(&p); if(rc!=AVERROR(EAGAIN)&&rc!=AVERROR_EOF) check(rc); }
+void encoded(Context& c,AVFrame* frame){ check(avcodec_send_frame(c.encoder,frame)); AVPacket* p=av_packet_alloc(); if(!p) throw std::runtime_error("Allocation failed"); int rc; while((rc=avcodec_receive_packet(c.encoder,p))>=0){ if(c.encoder->codec_id==AV_CODEC_ID_MPEG4&&p->duration<=0)p->duration=1; av_packet_rescale_ts(p,c.encoder->time_base,c.out->streams[0]->time_base); p->stream_index=0; int w=av_interleaved_write_frame(c.out,p); av_packet_unref(p); if(w<0){av_packet_free(&p);check(w);} } av_packet_free(&p); if(rc!=AVERROR(EAGAIN)&&rc!=AVERROR_EOF) check(rc); }
 void drain(Context& c,bool final,int64_t& pts,Job& j){ int block=c.encoder->frame_size?c.encoder->frame_size:1024; while(av_audio_fifo_size(c.fifo)>=block || (final && av_audio_fifo_size(c.fifo)>0)){ cancelled(j); AVFrame* f=av_frame_alloc(); if(!f) throw std::runtime_error("Allocation failed"); f->nb_samples=std::min(block,av_audio_fifo_size(c.fifo)); f->format=c.encoder->sample_fmt; f->sample_rate=c.encoder->sample_rate; av_channel_layout_copy(&f->ch_layout,&c.encoder->ch_layout); f->pts=pts; int rc=av_frame_get_buffer(f,0); if(rc<0){av_frame_free(&f);check(rc);} av_audio_fifo_read(c.fifo,(void**)f->data,f->nb_samples); pts+=f->nb_samples; try { encoded(c,f); } catch(...) {av_frame_free(&f);throw;} av_frame_free(&f); } }
 void resample(Context& c,AVFrame* f,int64_t& pts,Job& j){ if(f&&(f->sample_rate!=c.inputRate||f->format!=c.inputFormat||av_channel_layout_compare(&f->ch_layout,&c.inputLayout)!=0))throw std::runtime_error("Audio parameters changed mid-stream");int count=int(av_rescale_rnd(swr_get_delay(c.swr,c.inputRate)+(f?f->nb_samples:0),c.encoder->sample_rate,c.inputRate,AV_ROUND_UP)); if(count==0)return; uint8_t** samples=nullptr; check(av_samples_alloc_array_and_samples(&samples,nullptr,c.encoder->ch_layout.nb_channels,count,c.encoder->sample_fmt,0)); int n=swr_convert(c.swr,samples,count,f?(const uint8_t**)f->extended_data:nullptr,f?f->nb_samples:0); if(n>=0) { int rc=av_audio_fifo_realloc(c.fifo,av_audio_fifo_size(c.fifo)+n); if(rc>=0) rc=av_audio_fifo_write(c.fifo,(void**)samples,n); av_freep(&samples[0]); av_freep(&samples); check(rc); } else {av_freep(&samples[0]);av_freep(&samples);check(n);} drain(c,false,pts,j); }
 void thumbnail(Context& c,const std::string& path,Job& j){
  int index=av_find_best_stream(c.in,AVMEDIA_TYPE_VIDEO,-1,-1,nullptr,0);check(index);auto par=c.in->streams[index]->codecpar;const AVCodec* dec=avcodec_find_decoder(par->codec_id);const AVCodec* enc=avcodec_find_encoder(AV_CODEC_ID_MJPEG);if(!dec||!enc)throw std::runtime_error("Thumbnail codec unavailable");c.decoder=avcodec_alloc_context3(dec);c.encoder=avcodec_alloc_context3(enc);if(!c.decoder||!c.encoder)throw std::runtime_error("Allocation failed");check(avcodec_parameters_to_context(c.decoder,par));c.decoder->max_pixels=33554432;c.decoder->thread_count=2;check(avcodec_open2(c.decoder,dec,nullptr));bool found=false;int rc;while(!found && (rc=av_read_frame(c.in,c.packet))>=0){cancelled(j);if(c.packet->stream_index==index){check(avcodec_send_packet(c.decoder,c.packet));rc=avcodec_receive_frame(c.decoder,c.frame);if(rc>=0)found=true;else if(rc!=AVERROR(EAGAIN))check(rc);}av_packet_unref(c.packet);}if(!found){if(rc!=AVERROR_EOF)check(rc);check(avcodec_send_packet(c.decoder,nullptr));check(avcodec_receive_frame(c.decoder,c.frame));found=true;}if(c.frame->width<=0||c.frame->height<=0||c.frame->width>8192||c.frame->height>8192||int64_t(c.frame->width)*c.frame->height>33554432)throw std::runtime_error("Decoded frame dimensions exceed limits");
  output(c,path,"mjpeg",j);c.encoder->width=std::max(2,(std::min(1280,c.frame->width)/2)*2);c.encoder->height=std::max(2,int(int64_t(c.frame->height)*c.encoder->width/c.frame->width)/2*2);c.encoder->pix_fmt=AV_PIX_FMT_YUVJ420P;c.encoder->time_base={1,25};check(avcodec_open2(c.encoder,enc,nullptr));auto dst=avformat_new_stream(c.out,nullptr);if(!dst)throw std::runtime_error("Allocation failed");check(avcodec_parameters_from_context(dst->codecpar,c.encoder));dst->time_base=c.encoder->time_base;AVDictionary* opts=nullptr;av_dict_set(&opts,"update","1",0);rc=avformat_write_header(c.out,&opts);av_dict_free(&opts);check(rc);
  AVFrame* f=av_frame_alloc();if(!f)throw std::runtime_error("Allocation failed");f->width=c.encoder->width;f->height=c.encoder->height;f->format=c.encoder->pix_fmt;f->pts=0;rc=av_frame_get_buffer(f,32);if(rc<0){av_frame_free(&f);check(rc);}SwsContext* scale=sws_getContext(c.frame->width,c.frame->height,(AVPixelFormat)c.frame->format,f->width,f->height,(AVPixelFormat)f->format,SWS_BILINEAR,nullptr,nullptr,nullptr);if(!scale){av_frame_free(&f);throw std::runtime_error("Cannot scale thumbnail");}sws_scale(scale,c.frame->data,c.frame->linesize,0,c.frame->height,f->data,f->linesize);sws_freeContext(scale);try{encoded(c,f);}catch(...){av_frame_free(&f);throw;}av_frame_free(&f);encoded(c,nullptr);finish(c,path,j);
+}
+// Stage 7 video contract: MPEG-4 Part 2 in MP4; exact requested dimensions
+// (stretch, no crop/rotation), square pixels, progressive 8-bit SDR YUV420P.
+// Exactly one video and zero or more AAC tracks; every other stream is rejected.
+// Timestamps must be present and ordered. Video starts on the first CFR grid tick
+// at/after its original PTS, never rebased to zero; AAC PTS/DTS/duration and packet
+// side data are copied. MP4 edit lists preserve offsets and AAC encoder priming.
+// Hold-last-frame CFR sampling drops/duplicates frames; no interpolation. A known
+// video stream duration is required to bound the final hold. Gaps >10s are rejected.
+// Existing local-file, duration, output-size, cancellation and no-overwrite limits
+// apply. No HDR, interlacing, anamorphic pixels, display matrices, chapters,
+// program maps or codec changes. Start/end rounding is less than one output frame;
+// bitrate is an encoder target, not a guaranteed measured bitrate.
+void video(Context& c,const std::string& path,int width,int height,int bitrate,int fps,Job& j){
+ if(width<2||width>1920||(width&1)||height<2||height>1080||(height&1)||bitrate<64000||bitrate>20000000||fps<1||fps>60)
+  throw std::runtime_error("Video requires even 2..1920 x 2..1080, 64000..20000000 bps and integer 1..60 fps");
+ if(c.in->nb_chapters||c.in->nb_programs)throw std::runtime_error("Video conversion does not support chapters or program maps");
+ int index=-1;
+ for(unsigned i=0;i<c.in->nb_streams;i++){
+  auto src=c.in->streams[i];auto p=src->codecpar;
+  if(p->codec_type==AVMEDIA_TYPE_VIDEO){
+   if(index>=0||(src->disposition&AV_DISPOSITION_ATTACHED_PIC))throw std::runtime_error("Exactly one non-attached video is required");
+   index=int(i);
+  }else if(p->codec_type!=AVMEDIA_TYPE_AUDIO||p->codec_id!=AV_CODEC_ID_AAC||p->extradata_size<=0)
+   throw std::runtime_error("Video conversion accepts only video and MP4-ready AAC audio; no streams are discarded");
+ }
+ if(index<0)throw std::runtime_error("No video stream");
+ auto src=c.in->streams[index];auto par=src->codecpar;
+ if(src->time_base.num<=0||src->time_base.den<=0||src->start_time==AV_NOPTS_VALUE||src->start_time<0||src->duration<=0||src->duration==AV_NOPTS_VALUE)
+  throw std::runtime_error("Video requires a nonnegative start and a known duration");
+ const int64_t maxTime=6LL*3600*AV_TIME_BASE;
+ int64_t startUs=av_rescale_q(src->start_time,src->time_base,AV_TIME_BASE_Q);
+ int64_t durationUs=av_rescale_q(src->duration,src->time_base,AV_TIME_BASE_Q);
+ if(startUs>maxTime||durationUs<=0||durationUs>maxTime-startUs)throw std::runtime_error("Video timeline exceeds six hours");
+ const int64_t endUs=startUs+durationUs;
+ auto square=[](AVRational r){return r.num==0||(r.num>0&&r.num==r.den);};
+ if(!square(src->sample_aspect_ratio)||!square(par->sample_aspect_ratio)||av_dict_get(src->metadata,"rotate",nullptr,0))
+  throw std::runtime_error("Rotation and nonsquare pixels are unsupported");
+#if LIBAVCODEC_VERSION_MAJOR >= 61
+ if(av_packet_side_data_get(par->coded_side_data,par->nb_coded_side_data,AV_PKT_DATA_DISPLAYMATRIX))
+#else
+ size_t matrixSize=0;
+ if(av_stream_get_side_data(src,AV_PKT_DATA_DISPLAYMATRIX,&matrixSize))
+#endif
+  throw std::runtime_error("Display matrices are unsupported");
+ if(par->field_order!=AV_FIELD_UNKNOWN&&par->field_order!=AV_FIELD_PROGRESSIVE)throw std::runtime_error("Interlaced video is unsupported");
+ auto sdr=[](AVColorTransferCharacteristic t){return t==AVCOL_TRC_UNSPECIFIED||t==AVCOL_TRC_BT709||t==AVCOL_TRC_SMPTE170M||t==AVCOL_TRC_GAMMA22||t==AVCOL_TRC_GAMMA28;};
+ auto matrix=[](AVColorSpace s){return s==AVCOL_SPC_UNSPECIFIED||s==AVCOL_SPC_BT709||s==AVCOL_SPC_BT470BG||s==AVCOL_SPC_SMPTE170M;};
+ if(!sdr(par->color_trc)||!matrix(par->color_space)||par->color_range==AVCOL_RANGE_JPEG)throw std::runtime_error("Only limited-range SDR video is supported");
+ const AVCodec* dec=avcodec_find_decoder(par->codec_id);const AVCodec* enc=avcodec_find_encoder(AV_CODEC_ID_MPEG4);
+ if(!dec||!enc)throw std::runtime_error("Video decoder or native MPEG-4 encoder unavailable");
+ c.decoder=avcodec_alloc_context3(dec);c.encoder=avcodec_alloc_context3(enc);
+ if(!c.decoder||!c.encoder)throw std::runtime_error("Allocation failed");
+ check(avcodec_parameters_to_context(c.decoder,par));c.decoder->pkt_timebase=src->time_base;c.decoder->max_pixels=33554432;c.decoder->thread_count=2;
+ check(avcodec_open2(c.decoder,dec,nullptr));
+ output(c,path,"mp4",j);c.out->avoid_negative_ts=AVFMT_AVOID_NEG_TS_DISABLED;
+ c.encoder->width=width;c.encoder->height=height;c.encoder->pix_fmt=AV_PIX_FMT_YUV420P;
+ c.encoder->time_base={1,fps};c.encoder->framerate={fps,1};c.encoder->sample_aspect_ratio={1,1};
+ c.encoder->bit_rate=bitrate;c.encoder->gop_size=fps*2;c.encoder->max_b_frames=0;c.encoder->thread_count=2;
+ c.encoder->color_range=AVCOL_RANGE_MPEG;c.encoder->colorspace=par->color_space;c.encoder->color_trc=par->color_trc;c.encoder->color_primaries=par->color_primaries;
+ if(c.out->oformat->flags&AVFMT_GLOBALHEADER)c.encoder->flags|=AV_CODEC_FLAG_GLOBAL_HEADER;
+ check(avcodec_open2(c.encoder,enc,nullptr));
+ // encoded() writes stream zero; keep an explicit map for audio in any input order.
+ auto dst=avformat_new_stream(c.out,nullptr);if(!dst)throw std::runtime_error("Allocation failed");
+ check(avcodec_parameters_from_context(dst->codecpar,c.encoder));dst->time_base=c.encoder->time_base;dst->avg_frame_rate={fps,1};dst->sample_aspect_ratio={1,1};dst->disposition=src->disposition;
+ check(av_dict_copy(&dst->metadata,src->metadata,0));
+ std::vector<int> mapping(c.in->nb_streams,-1);mapping[index]=0;
+ std::vector<int64_t> audioDts(c.in->nb_streams,AV_NOPTS_VALUE);
+ for(unsigned i=0;i<c.in->nb_streams;i++)if(int(i)!=index){
+  auto a=c.in->streams[i];if(a->time_base.num<=0||a->time_base.den<=0)throw std::runtime_error("Invalid audio time base");
+  auto b=avformat_new_stream(c.out,nullptr);if(!b)throw std::runtime_error("Allocation failed");mapping[i]=b->index;
+  check(avcodec_parameters_copy(b->codecpar,a->codecpar));b->codecpar->codec_tag=0;b->time_base=a->time_base;b->disposition=a->disposition;
+  check(av_dict_copy(&b->metadata,a->metadata,0));
+ }
+ check(av_dict_copy(&c.out->metadata,c.in->metadata,0));
+ AVDictionary* opts=nullptr;av_dict_set(&opts,"use_editlist","1",0);int rc=avformat_write_header(c.out,&opts);av_dict_free(&opts);check(rc);
+ struct Pictures {AVFrame* held=av_frame_alloc();SwsContext* scale=nullptr;~Pictures(){av_frame_free(&held);sws_freeContext(scale);}} pictures;
+ if(!pictures.held)throw std::runtime_error("Allocation failed");
+ pictures.held->width=width;pictures.held->height=height;pictures.held->format=AV_PIX_FMT_YUV420P;
+ pictures.held->duration=1;pictures.held->time_base=c.encoder->time_base;
+ pictures.held->sample_aspect_ratio={1,1};pictures.held->color_range=c.encoder->color_range;pictures.held->colorspace=c.encoder->colorspace;
+ pictures.held->color_trc=c.encoder->color_trc;pictures.held->color_primaries=c.encoder->color_primaries;
+ check(av_frame_get_buffer(pictures.held,32));
+ int64_t previousUs=AV_NOPTS_VALUE,nextTick=0,emitted=0;int sourceFormat=-1,sourceWidth=0,sourceHeight=0;
+ auto emitUntil=[&](int64_t boundary){
+  // Rescale directly from source ticks: a microsecond intermediate would move
+  // exact 30/60 fps boundaries and incorrectly hold/drop frames.
+  int64_t stop=av_rescale_q_rnd(boundary,src->time_base,c.encoder->time_base,AV_ROUND_UP);
+  while(nextTick<stop){cancelled(j);pictures.held->pts=nextTick++;encoded(c,pictures.held);if(++emitted>6LL*3600*fps)throw std::runtime_error("Video frame limit exceeded");}
+ };
+ auto receive=[&](){
+  int result;
+  while((result=avcodec_receive_frame(c.decoder,c.frame))>=0){
+   cancelled(j);auto f=c.frame;
+   if(f->best_effort_timestamp==AV_NOPTS_VALUE)throw std::runtime_error("Video frame has no presentation timestamp");
+   int64_t us=av_rescale_q(f->best_effort_timestamp,src->time_base,AV_TIME_BASE_Q);
+   if(us<startUs||us>=endUs||(previousUs!=AV_NOPTS_VALUE&&(us<=previousUs||us-previousUs>10LL*AV_TIME_BASE)))
+    throw std::runtime_error("Video timestamps must increase within the declared duration with gaps <=10s");
+   if(f->width<=0||f->height<=0||f->width>8192||f->height>8192||int64_t(f->width)*f->height>33554432||f->format!=AV_PIX_FMT_YUV420P||!square(f->sample_aspect_ratio)||!sdr(f->color_trc)||!matrix(f->colorspace)||f->color_range==AVCOL_RANGE_JPEG)
+    throw std::runtime_error("Decoded video must be square-pixel, limited-range 8-bit SDR YUV420P");
+#if LIBAVUTIL_VERSION_MAJOR >= 58
+   if(f->flags&AV_FRAME_FLAG_INTERLACED)throw std::runtime_error("Interlaced frames are unsupported");
+#else
+   if(f->interlaced_frame)throw std::runtime_error("Interlaced frames are unsupported");
+#endif
+   if(av_frame_get_side_data(f,AV_FRAME_DATA_DISPLAYMATRIX)||av_frame_get_side_data(f,AV_FRAME_DATA_MASTERING_DISPLAY_METADATA)||av_frame_get_side_data(f,AV_FRAME_DATA_CONTENT_LIGHT_LEVEL))
+    throw std::runtime_error("Frame rotation and HDR metadata are unsupported");
+   if(previousUs==AV_NOPTS_VALUE){
+    sourceFormat=f->format;sourceWidth=f->width;sourceHeight=f->height;
+    nextTick=av_rescale_q_rnd(f->best_effort_timestamp,src->time_base,c.encoder->time_base,AV_ROUND_UP);
+    pictures.scale=sws_getContext(f->width,f->height,AV_PIX_FMT_YUV420P,width,height,AV_PIX_FMT_YUV420P,SWS_BICUBIC,nullptr,nullptr,nullptr);
+    if(!pictures.scale)throw std::runtime_error("Cannot create video scaler");
+   }else{
+    if(f->format!=sourceFormat||f->width!=sourceWidth||f->height!=sourceHeight)throw std::runtime_error("Video parameters changed mid-stream");
+    emitUntil(f->best_effort_timestamp);
+   }
+   if(f->colorspace!=par->color_space||f->color_trc!=par->color_trc||f->color_primaries!=par->color_primaries)
+    throw std::runtime_error("Video color parameters differ from stream headers");
+   check(av_frame_make_writable(pictures.held));
+   if(sws_scale(pictures.scale,f->data,f->linesize,0,f->height,pictures.held->data,pictures.held->linesize)!=height)throw std::runtime_error("Incomplete scaled frame");
+   previousUs=us;av_frame_unref(c.frame);
+  }
+  if(result!=AVERROR(EAGAIN)&&result!=AVERROR_EOF)check(result);
+ };
+ while((rc=av_read_frame(c.in,c.packet))>=0){
+  progress(c,j,c.packet);int i=c.packet->stream_index;
+  if(i<0||i>=int(mapping.size()))throw std::runtime_error("Invalid packet stream");
+  size_t sideSize=0;
+  if(av_packet_get_side_data(c.packet,AV_PKT_DATA_NEW_EXTRADATA,&sideSize)||av_packet_get_side_data(c.packet,AV_PKT_DATA_PARAM_CHANGE,&sideSize)||av_packet_get_side_data(c.packet,AV_PKT_DATA_DISPLAYMATRIX,&sideSize))
+   throw std::runtime_error("Packet codec changes and display matrices are unsupported");
+  if(i==index){check(avcodec_send_packet(c.decoder,c.packet));receive();}
+  else{
+   auto p=c.packet;auto a=c.in->streams[i];auto b=c.out->streams[mapping[i]];
+   if(p->pts==AV_NOPTS_VALUE||p->dts==AV_NOPTS_VALUE||p->duration<=0||p->pts!=p->dts||(audioDts[i]!=AV_NOPTS_VALUE&&p->dts<=audioDts[i]))
+    throw std::runtime_error("AAC copy requires ordered PTS/DTS and positive durations");
+   int64_t us=av_rescale_q(p->dts,a->time_base,AV_TIME_BASE_Q);
+   if(us < -AV_TIME_BASE||us>maxTime)throw std::runtime_error("Audio timeline is outside supported bounds");
+   audioDts[i]=p->dts;av_packet_rescale_ts(p,a->time_base,b->time_base);p->stream_index=b->index;p->pos=-1;
+   check(av_interleaved_write_frame(c.out,p));
+  }
+  av_packet_unref(c.packet);
+ }
+ if(rc!=AVERROR_EOF)check(rc);cancelled(j);check(avcodec_send_packet(c.decoder,nullptr));receive();
+ if(previousUs==AV_NOPTS_VALUE||endUs-previousUs>10LL*AV_TIME_BASE)throw std::runtime_error("Missing video frames or unsupported final frame duration");
+ if(src->start_time>std::numeric_limits<int64_t>::max()-src->duration)throw std::runtime_error("Video timestamp overflow");
+ emitUntil(src->start_time+src->duration);if(!emitted)throw std::runtime_error("Video is shorter than one requested CFR tick");
+ encoded(c,nullptr);finish(c,path,j);
 }
 void audio(Context& c,const std::string& path,const std::string& format,int rate,int channels,int bitrate,int selected,Job& j){
  AVCodecID id; const char* mux;
@@ -97,5 +249,6 @@ extern "C" JNIEXPORT jlong JNICALL Java_com_horitools_core_nativebridge_MediaNat
 extern "C" JNIEXPORT void JNICALL Java_com_horitools_core_nativebridge_MediaNative_cancel(JNIEnv* e,jobject,jlong id){try{std::lock_guard<std::mutex> lock(jobsMutex);auto it=jobs.find(id);if(it!=jobs.end())it->second->cancelled=true;}catch(const std::exception& x){failure(e,x);}}
 extern "C" JNIEXPORT void JNICALL Java_com_horitools_core_nativebridge_MediaNative_release(JNIEnv* e,jobject,jlong id){try{std::lock_guard<std::mutex> lock(jobsMutex);auto it=jobs.find(id);if(it!=jobs.end()){it->second->cancelled=true;jobs.erase(it);}}catch(const std::exception& x){failure(e,x);}}
 extern "C" JNIEXPORT jint JNICALL Java_com_horitools_core_nativebridge_MediaNative_progress(JNIEnv* e,jobject,jlong id){try{return job(id)->progress;}catch(const std::exception& x){failure(e,x);return 0;}}
-extern "C" JNIEXPORT jstring JNICALL Java_com_horitools_core_nativebridge_MediaNative_inspect(JNIEnv* e,jobject,jlong id,jstring input){try{auto j=job(id);Claim claim(*j);Context c;open(c,string(e,input),*j);std::string s="{\"durationUs\":"+std::to_string(c.in->duration==AV_NOPTS_VALUE?-1:c.in->duration)+",\"format\":"+quoted(c.in->iformat->name)+",\"streams\":[";for(unsigned i=0;i<c.in->nb_streams;i++){auto p=c.in->streams[i]->codecpar;if(i)s+=",";s+="{\"index\":"+std::to_string(i)+",\"startUs\":"+std::to_string(c.in->streams[i]->start_time==AV_NOPTS_VALUE?0:av_rescale_q(c.in->streams[i]->start_time,c.in->streams[i]->time_base,AV_TIME_BASE_Q))+",\"type\":"+quoted(av_get_media_type_string(p->codec_type))+",\"codec\":"+quoted(avcodec_get_name(p->codec_id))+",\"sampleRate\":"+std::to_string(p->sample_rate)+",\"channels\":"+std::to_string(p->ch_layout.nb_channels)+",\"width\":"+std::to_string(p->width)+",\"height\":"+std::to_string(p->height)+"}";}s+="],\"metadata\":{";const AVDictionaryEntry* tag=nullptr;bool first=true;while((tag=av_dict_get(c.in->metadata,"",tag,AV_DICT_IGNORE_SUFFIX))){if(!first)s+=",";first=false;s+=quoted(tag->key)+":"+quoted(tag->value);}s+="}}";std::wstring_convert<std::codecvt_utf8_utf16<char16_t>,char16_t> codec; auto text=codec.from_bytes(s);return e->NewString(reinterpret_cast<const jchar*>(text.data()),text.size());}catch(const std::exception& x){failure(e,x);return nullptr;}}
+extern "C" JNIEXPORT jstring JNICALL Java_com_horitools_core_nativebridge_MediaNative_inspect(JNIEnv* e,jobject,jlong id,jstring input){try{auto j=job(id);Claim claim(*j);Context c;open(c,string(e,input),*j);std::string s="{\"durationUs\":"+std::to_string(c.in->duration==AV_NOPTS_VALUE?-1:c.in->duration)+",\"bitrate\":"+std::to_string(c.in->bit_rate)+",\"format\":"+quoted(c.in->iformat->name)+",\"streams\":[";for(unsigned i=0;i<c.in->nb_streams;i++){auto stream=c.in->streams[i];auto p=stream->codecpar;AVRational fps=p->codec_type==AVMEDIA_TYPE_VIDEO?av_guess_frame_rate(c.in,stream,nullptr):AVRational{0,1};if(fps.num<=0||fps.den<=0)fps={0,1};if(i)s+=",";s+="{\"index\":"+std::to_string(i)+",\"startUs\":"+std::to_string(c.in->streams[i]->start_time==AV_NOPTS_VALUE?0:av_rescale_q(c.in->streams[i]->start_time,c.in->streams[i]->time_base,AV_TIME_BASE_Q))+",\"type\":"+quoted(av_get_media_type_string(p->codec_type))+",\"codec\":"+quoted(avcodec_get_name(p->codec_id))+",\"sampleRate\":"+std::to_string(p->sample_rate)+",\"channels\":"+std::to_string(p->ch_layout.nb_channels)+",\"width\":"+std::to_string(p->width)+",\"height\":"+std::to_string(p->height)+",\"bitrate\":"+std::to_string(p->bit_rate)+",\"fpsNumerator\":"+std::to_string(fps.num)+",\"fpsDenominator\":"+std::to_string(fps.den)+"}";}s+="],\"metadata\":{";const AVDictionaryEntry* tag=nullptr;bool first=true;while((tag=av_dict_get(c.in->metadata,"",tag,AV_DICT_IGNORE_SUFFIX))){if(!first)s+=",";first=false;s+=quoted(tag->key)+":"+quoted(tag->value);}s+="}}";std::wstring_convert<std::codecvt_utf8_utf16<char16_t>,char16_t> codec; auto text=codec.from_bytes(s);return e->NewString(reinterpret_cast<const jchar*>(text.data()),text.size());}catch(const std::exception& x){failure(e,x);return nullptr;}}
+extern "C" JNIEXPORT void JNICALL Java_com_horitools_core_nativebridge_MediaNative_transcodeVideo(JNIEnv* e,jobject,jlong id,jstring input,jstring outputPath,jint width,jint height,jint bitrate,jint fps){try{auto j=job(id);Claim claim(*j);cancelled(*j);j->progress=0;Context c;open(c,string(e,input),*j);video(c,string(e,outputPath),width,height,bitrate,fps,*j);}catch(const std::exception& x){failure(e,x);}}
 extern "C" JNIEXPORT void JNICALL Java_com_horitools_core_nativebridge_MediaNative_convert(JNIEnv* e,jobject,jlong id,jstring input,jstring outputPath,jstring format,jboolean copy,jint rate,jint channels,jint bitrate,jint stream){std::shared_ptr<Job> j;try{j=job(id);Claim claim(*j);Context c;cancelled(*j);open(c,string(e,input),*j);if(string(e,format)=="jpeg")thumbnail(c,string(e,outputPath),*j);else if(copy)remux(c,string(e,outputPath),string(e,format),*j);else audio(c,string(e,outputPath),string(e,format),rate,channels,bitrate,stream,*j);}catch(const std::exception& x){failure(e,x);}}
