@@ -675,14 +675,24 @@ pub fn read_bounded<R: Read>(reader: R, limits: &ImageLimits) -> Result<Vec<u8>,
 
 fn validate_limits(l: &ImageLimits) -> Result<(), ImageError> {
     let max = ImageLimits::default();
-    if l.max_input_bytes == 0 || l.max_input_bytes > max.max_input_bytes
-        || l.max_output_bytes == 0 || l.max_output_bytes > max.max_output_bytes
-        || l.max_pixels == 0 || l.max_pixels > max.max_pixels
-        || l.max_dimension == 0 || l.max_dimension > max.max_dimension
-        || l.max_decode_bytes == 0 || l.max_decode_bytes > max.max_decode_bytes
-        || l.max_frames == 0 || l.max_frames > max.max_frames
-        || l.max_batch_items == 0 || l.max_batch_items > max.max_batch_items {
-        return Err(ImageError::InvalidOptions("Resource limits must be positive and cannot exceed engine defaults".into()));
+    if l.max_input_bytes == 0
+        || l.max_input_bytes > max.max_input_bytes
+        || l.max_output_bytes == 0
+        || l.max_output_bytes > max.max_output_bytes
+        || l.max_pixels == 0
+        || l.max_pixels > max.max_pixels
+        || l.max_dimension == 0
+        || l.max_dimension > max.max_dimension
+        || l.max_decode_bytes == 0
+        || l.max_decode_bytes > max.max_decode_bytes
+        || l.max_frames == 0
+        || l.max_frames > max.max_frames
+        || l.max_batch_items == 0
+        || l.max_batch_items > max.max_batch_items
+    {
+        return Err(ImageError::InvalidOptions(
+            "Resource limits must be positive and cannot exceed engine defaults".into(),
+        ));
     }
     Ok(())
 }
