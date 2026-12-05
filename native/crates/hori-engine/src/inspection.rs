@@ -18,6 +18,7 @@ pub enum ContentKind {
     Heif,
     Svg,
     Wav,
+    Aiff,
     Flac,
     Mp3,
     Mp4,
@@ -50,6 +51,9 @@ pub fn inspect(bytes: &[u8]) -> ContentKind {
         if bytes.starts_with(signature) {
             return kind;
         }
+    }
+    if bytes.starts_with(b"FORM") && bytes.get(8..12) == Some(b"AIFF") {
+        return Aiff;
     }
     if bytes.starts_with(b"RIFF") {
         match bytes.get(8..12) {

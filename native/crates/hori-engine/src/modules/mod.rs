@@ -68,6 +68,9 @@ impl Converter {
                 "Options unsupported for this route",
             ));
         }
+        if self.input_mime.starts_with("audio/") {
+            return audio::run(self.id, input, output, cancel);
+        }
         (self.run)(input, output, cancel)?;
         Ok(Vec::new())
     }
