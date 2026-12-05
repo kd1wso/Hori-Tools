@@ -180,17 +180,64 @@ fn gif_frames_and_budget() {
 
 #[test]
 fn exif_orientation_normalized_and_metadata_stripped() {
-    let jpeg=convert(&png(),ImageFormat::Jpeg,&ImageOptions::default()).unwrap().bytes;
+    let jpeg = convert(&png(), ImageFormat::Jpeg, &ImageOptions::default())
+        .unwrap()
+        .bytes;
     // JPEG APP1 with a real little-endian TIFF Orientation=6 IFD.
-    let exif=[b'E',b'x',b'i',b'f',0,0,b'I',b'I',42,0,8,0,0,0,1,0,0x12,0x01,3,0,1,0,0,0,6,0,0,0,0,0,0,0];
-    let mut source=jpeg[..2].to_vec();source.extend_from_slice(&[0xff,0xe1,0,(exif.len()+2) as u8]);source.extend_from_slice(&exif);source.extend_from_slice(&jpeg[2..]);
-    let metadata=inspect(&source,&ImageLimits::default()).unwrap();assert_eq!(metadata.orientation,Some(6));assert!(!metadata.exif.is_empty());
-    let normalized=convert(&source,ImageFormat::Png,&ImageOptions::default()).unwrap();assert_eq!((normalized.metadata.width,normalized.metadata.height),(8,16));
-    let output_metadata=inspect(&normalized.bytes,&ImageLimits::default()).unwrap();assert_eq!(output_metadata.orientation,None);assert!(output_metadata.exif.is_empty());
-    let raw=convert(&source,ImageFormat::Png,&ImageOptions{correct_orientation:false,..Default::default()}).unwrap();assert_eq!((raw.metadata.width,raw.metadata.height),(16,8));
+    let exif = [
+        b'E', b'x', b'i', b'f', 0, 0, b'I', b'I', 42, 0, 8, 0, 0, 0, 1, 0, 0x12, 0x01, 3, 0, 1, 0,
+        0, 0, 6, 0, 0, 0, 0, 0, 0, 0,
+    ];
+    let mut source = jpeg[..2].to_vec();
+    source.extend_from_slice(&[0xff, 0xe1, 0, (exif.len() + 2) as u8]);
+    source.extend_from_slice(&exif);
+    source.extend_from_slice(&jpeg[2..]);
+    let metadata = inspect(&source, &ImageLimits::default()).unwrap();
+    assert_eq!(metadata.orientation, Some(6));
+    assert!(!metadata.exif.is_empty());
+    let normalized = convert(&source, ImageFormat::Png, &ImageOptions::default()).unwrap();
+    assert_eq!(
+        (normalized.metadata.width, normalized.metadata.height),
+        (8, 16)
+    );
+    let output_metadata = inspect(&normalized.bytes, &ImageLimits::default()).unwrap();
+    assert_eq!(output_metadata.orientation, None);
+    assert!(output_metadata.exif.is_empty());
+    let raw = convert(
+        &source,
+        ImageFormat::Png,
+        &ImageOptions {
+            correct_orientation: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!((raw.metadata.width, raw.metadata.height), (16, 8));
 }
 #[test]
 fn bounded_reader_and_registry_are_explicit() {
-    let l=ImageLimits{max_input_bytes:2,..Default::default()};assert!(matches!(read_bounded(Cursor::new(b"abc"),&l),Err(ImageError::ResourceLimit(_))));
-    let registry=format_capabilities();assert_eq!(registry.len(),10);assert!(!registry.iter().find(|c|c.format==ImageFormat::Heif).unwrap().decode);assert!(!registry.iter().find(|c|c.format==ImageFormat::Avif).unwrap().decode);
+    let l = ImageLimits {
+        max_input_bytes: 2,
+        ..Default::default()
+    };
+    assert!(matches!(
+        read_bounded(Cursor::new(b"abc"), &l),
+        Err(ImageError::ResourceLimit(_))
+    ));
+    let registry = format_capabilities();
+    assert_eq!(registry.len(), 10);
+    assert!(
+        !registry
+            .iter()
+            .find(|c| c.format == ImageFormat::Heif)
+            .unwrap()
+            .decode
+    );
+    assert!(
+        !registry
+            .iter()
+            .find(|c| c.format == ImageFormat::Avif)
+            .unwrap()
+            .decode
+    );
 }
