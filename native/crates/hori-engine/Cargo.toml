@@ -7,3 +7,14 @@ edition.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value", "arbitrary_precision"] }
 tempfile = "3"
+zip = { version = "=2.4.2", default-features = false, features = ["deflate"] }
+roxmltree = "0.20"
+pulldown-cmark = { version = "0.12", default-features = false, features = ["html"] }
+scraper = { version = "0.22", default-features = false }
+lopdf = { version = "0.34", default-features = false, features = ["nom_parser"] }
+calamine = "0.26"
+rust_xlsxwriter = { version = "0.79", default-features = false }
+encoding_rs = "0.8"
+image = { version = "0.25.9", default-features = false, features = ["png", "jpeg", "webp", "bmp", "gif", "tiff", "ico", "avif"] }
+resvg = { version = "0.45", default-features = false }
+kamadak-exif = "0.6"

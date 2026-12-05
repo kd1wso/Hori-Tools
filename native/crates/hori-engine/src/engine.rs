@@ -9,8 +9,8 @@ use tempfile::NamedTempFile;
 use crate::inspection::inspect;
 use crate::modules::{self, Converter};
 use crate::{
-    ConversionRequest, ConversionResult, EngineError, EngineInfo, ErrorCode, Progress, ProgressStage,
-    MAX_INPUT_BYTES, MAX_OUTPUT_BYTES,
+    ConversionRequest, ConversionResult, EngineError, EngineInfo, ErrorCode, Progress,
+    ProgressStage, MAX_INPUT_BYTES, MAX_OUTPUT_BYTES,
 };
 
 #[derive(Debug, Clone, Default)]
@@ -27,7 +27,10 @@ impl CancellationToken {
 
     pub(crate) fn check(&self) -> Result<(), EngineError> {
         if self.is_cancelled() {
-            Err(EngineError::new(ErrorCode::Cancelled, "Conversion cancelled"))
+            Err(EngineError::new(
+                ErrorCode::Cancelled,
+                "Conversion cancelled",
+            ))
         } else {
             Ok(())
         }
@@ -56,6 +59,7 @@ impl ConversionEngine {
             protocol_version: 1,
             engine_version: env!("CARGO_PKG_VERSION"),
             capabilities: self.converters.iter().map(Converter::capability).collect(),
+            image_formats: modules::images::format_capabilities(),
         }
     }
 
@@ -97,7 +101,10 @@ impl ConversionEngine {
             ));
         }
         if metadata.len() > request.limits.input_bytes {
-            return Err(EngineError::new(ErrorCode::InputLimit, "Input limit exceeded"));
+            return Err(EngineError::new(
+                ErrorCode::InputLimit,
+                "Input limit exceeded",
+            ));
         }
         let parent = request
             .output
@@ -134,7 +141,10 @@ impl ConversionEngine {
                 break;
             }
             if bytes.len() as u64 + count as u64 > request.limits.input_bytes {
-                return Err(EngineError::new(ErrorCode::InputLimit, "Input limit exceeded"));
+                return Err(EngineError::new(
+                    ErrorCode::InputLimit,
+                    "Input limit exceeded",
+                ));
             }
             bytes.extend_from_slice(&chunk[..count]);
             progress(Progress {
@@ -164,7 +174,17 @@ impl ConversionEngine {
             exceeded: false,
             cancel,
         };
-        let converted = (converter.run)(&bytes, &mut writer, cancel);
+        let mut options = request.options.clone();
+        if converter.input_mime.starts_with("image/") {
+            let image = options.image.get_or_insert_with(Default::default);
+            image.limits.max_output_bytes = image
+                .limits
+                .max_output_bytes
+                .min(request.limits.output_bytes);
+            image.limits.max_input_bytes =
+                image.limits.max_input_bytes.min(request.limits.input_bytes);
+        }
+        let converted = converter.execute(&bytes, &mut writer, cancel, &options);
         let output_bytes = writer.written;
         let exceeded = writer.exceeded;
         cancel.check()?;
@@ -174,7 +194,7 @@ impl ConversionEngine {
                 "Output limit exceeded",
             ));
         }
-        converted?;
+        let warnings = converted?;
         progress(Progress {
             stage: ProgressStage::Validating,
             bytes: 0,
@@ -200,7 +220,7 @@ impl ConversionEngine {
                 bytes: actual.len() as u64,
             });
         }
-        converter.validate(&bytes, &actual, cancel)?;
+        converter.validate(&bytes, &actual, cancel, &options)?;
         temporary.as_file_mut().sync_all()?;
         progress(Progress {
             stage: ProgressStage::Committing,
@@ -228,6 +248,7 @@ impl ConversionEngine {
             output: request.output.clone(),
             input_bytes: bytes.len() as u64,
             output_bytes,
+            warnings,
         })
     }
 }

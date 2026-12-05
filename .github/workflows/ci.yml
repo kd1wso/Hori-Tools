@@ -13,7 +13,7 @@ jobs:
   build:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
@@ -27,24 +27,75 @@ jobs:
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358'
           rustup show
+      - uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809 # v4
+        id: ffmpeg-cache
+        with:
+          path: .media-build
+          key: ffmpeg-android-ndk28-${{ runner.os }}-${{ hashFiles('native/media/build-android.sh') }}
+      - name: Build pinned FFmpeg shared libraries and media JNI
+        run: bash native/media/build-android.sh
+      - uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        with:
+          path: .media-build
+          key: ffmpeg-android-ndk28-${{ runner.os }}-${{ hashFiles('native/media/build-android.sh') }}
+      - name: Generate real media instrumentation fixture
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          mkdir -p core/nativebridge/src/androidTest/assets
+          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=160x120:rate=12 -f lavfi -i sine=frequency=440:sample_rate=48000 -t 2 -c:v mpeg4 -c:a aac -metadata title='???? ??' core/nativebridge/src/androidTest/assets/media-fixture.mp4
+          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=160x120:rate=12:duration=2 -itsoffset 0.25 -f lavfi -i sine=frequency=440:sample_rate=48000:duration=2 -c:v mpeg4 -bf 2 -c:a aac core/nativebridge/src/androidTest/assets/media-offset.mp4
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: FFmpeg-source-and-relink-${{ github.sha }}
+          path: media-relink/
+          if-no-files-found: error
       - name: Rust format, lint and tests
         working-directory: native
         run: |
           cargo fmt --all --check
-          cargo clippy --workspace --all-targets -- -D warnings
-          cargo test --workspace
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+          cargo test --locked --workspace
       - name: Build ARM64 JNI
         working-directory: native
         run: |
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
           export RUSTFLAGS='-C link-arg=-Wl,-z,max-page-size=16384'
-          cargo build --release --target aarch64-linux-android -p hori-jni
+          cargo build --locked --release --target aarch64-linux-android -p hori-jni
           mkdir -p ../core/nativebridge/src/main/jniLibs/arm64-v8a
           cp target/aarch64-linux-android/release/libhori_jni.so ../core/nativebridge/src/main/jniLibs/arm64-v8a/
+      - name: Build x86_64 JNI for emulator tests
+        working-directory: native
+        run: |
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android26-clang"
+          export RUSTFLAGS='-C link-arg=-Wl,-z,max-page-size=16384'
+          cargo build --locked --release --target x86_64-linux-android -p hori-jni
+          mkdir -p ../core/nativebridge/src/main/jniLibs/x86_64
+          cp target/x86_64-linux-android/release/libhori_jni.so ../core/nativebridge/src/main/jniLibs/x86_64/
+      - name: Enable KVM access
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Test Kotlin Rust boundary on Android
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: ./gradlew :core:nativebridge:connectedDebugAndroidTest --stacktrace
       - name: Android build and checks
         run: ./gradlew :app:assembleDebug testDebugUnitTest lintDebug --stacktrace
       - name: Verify packaged native library
-        run: unzip -l app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libhori_jni.so'
+        run: |
+          for abi in arm64-v8a x86_64; do
+            for lib in hori_jni hori_media avcodec avformat avutil swresample swscale; do
+              unzip -l app/build/outputs/apk/debug/app-debug.apk | grep "lib/$abi/lib$lib.so"
+            done
+          done
+          unzip -l app/build/outputs/apk/debug/app-debug.apk | grep 'assets/licenses/ffmpeg/COPYING.LGPLv2.1'
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         with:
           name: Hori-Tools-debug-${{ github.sha }}
@@ -54,7 +105,18 @@ jobs:
         if: failure()
         with:
           name: diagnostics-${{ github.sha }}
-          path: '**/build/reports/'
+          include-hidden-files: true
+          path: |
+            **/build/reports/
+            .media-build/**/ffbuild/config.log
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        if: always()
+        with:
+          name: Android-test-results-${{ github.sha }}
+          path: |
+            core/nativebridge/build/outputs/androidTest-results/
+            core/nativebridge/build/reports/androidTests/
+          if-no-files-found: warn
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
         if: always()
         with:

@@ -13,6 +13,7 @@ fn fixture(source: &[u8], converter: &str) -> (TempDir, ConversionRequest) {
         input,
         output: directory.path().join("result"),
         limits: Limits::default(),
+        options: ConversionOptions::default(),
     };
     (directory, request)
 }
@@ -30,6 +31,16 @@ fn detection_uses_signatures_and_parsing() {
     for (bytes, expected) in [
         (&b"\x89PNG\r\n\x1a\n"[..], ContentKind::Png),
         (&b"%PDF-1.7"[..], ContentKind::Pdf),
+        (&b"BM"[..], ContentKind::Bmp),
+        (&b"II\x2a\x00"[..], ContentKind::Tiff),
+        (&b"MM\x00\x2a"[..], ContentKind::Tiff),
+        (&b"\x00\x00\x01\x00"[..], ContentKind::Ico),
+        (&b"\x00\x00\x00\x18ftypavif"[..], ContentKind::Avif),
+        (&b"\x00\x00\x00\x18ftypheic"[..], ContentKind::Heif),
+        (
+            &b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>"[..],
+            ContentKind::Svg,
+        ),
         (&b"PK\x03\x04"[..], ContentKind::Zip),
         (&b"RIFF1234WAVE"[..], ContentKind::Wav),
         (&b"RIFF1234WEBP"[..], ContentKind::Webp),
@@ -51,23 +62,33 @@ fn detection_uses_signatures_and_parsing() {
 fn capabilities_are_real_and_schema_stays_compatible() {
     let info = engine_info();
     let ids: Vec<_> = info.capabilities.iter().map(|c| c.id.as_str()).collect();
-    assert_eq!(ids, ["text.html", "json.pretty", "json.minify"]);
+    for required in [
+        "text.html",
+        "json.pretty",
+        "json.minify",
+        "png.jpeg",
+        "svg.png",
+    ] {
+        assert!(ids.contains(&required));
+    }
+    let unique: std::collections::HashSet<_> = ids.iter().collect();
+    assert_eq!(unique.len(), ids.len());
     let json = serde_json::to_value(info).unwrap();
     assert_eq!(json["protocolVersion"], 1);
     assert!(json["engineVersion"].is_string());
     assert_eq!(json["capabilities"][0]["inputMime"], "text/plain");
-    assert!(modules::images::capabilities().is_empty());
-    assert!(modules::audio::capabilities().is_empty());
+    assert!(!modules::images::capabilities().is_empty());
+    assert_eq!(modules::audio::capabilities().len(), 4);
     assert!(modules::video::capabilities().is_empty());
     assert!(modules::archives::capabilities().is_empty());
 }
 
 #[test]
 fn html_escapes_markup_and_preserves_unicode() {
-    let (_directory, request) = fixture("<script>&\"'\n世界".as_bytes(), "text.html");
+    let (_directory, request) = fixture("<script>&\"'\n??".as_bytes(), "text.html");
     let result = run(&request).unwrap();
     let output = fs::read_to_string(&request.output).unwrap();
-    assert!(output.contains("&lt;script&gt;&amp;&quot;&#39;\n世界"));
+    assert!(output.contains("&lt;script&gt;&amp;&quot;&#39;\n??"));
     assert!(!output.contains("<script>"));
     assert_eq!(result.output_bytes, output.len() as u64);
 }
@@ -91,6 +112,7 @@ fn json_pretty_minify_roundtrip_and_progress() {
         input: request.output,
         output: directory.path().join("compact"),
         limits: Limits::default(),
+        options: ConversionOptions::default(),
     };
     run(&second).unwrap();
     let original: serde_json::Value =
@@ -115,7 +137,10 @@ fn malformed_missing_and_unsupported_inputs() {
     );
     request.converter_id = "text.html".into();
     fs::write(&request.input, b"\x89PNG\r\n\x1a\n").unwrap();
-    assert_eq!(run(&request).unwrap_err().code, ErrorCode::UnsupportedContent);
+    assert_eq!(
+        run(&request).unwrap_err().code,
+        ErrorCode::UnsupportedContent
+    );
     request.input = directory.path().join("absent");
     assert_eq!(run(&request).unwrap_err().code, ErrorCode::InputMissing);
     request.input = directory.path().into();
@@ -217,10 +242,7 @@ fn protocol_serialization_roundtrips() {
 
 #[test]
 fn json_rejects_nested_and_escaped_duplicate_keys() {
-    for source in [
-        r#"{"x":1,"x":2}"#,
-        r#"{"outer":[{"x":1,"\u0078":2}]}"#,
-    ] {
+    for source in [r#"{"x":1,"x":2}"#, r#"{"outer":[{"x":1,"\u0078":2}]}"#] {
         for route in ["json.pretty", "json.minify"] {
             let (directory, request) = fixture(source.as_bytes(), route);
             assert_eq!(run(&request).unwrap_err().code, ErrorCode::InvalidInput);
@@ -239,6 +261,7 @@ fn json_preserves_number_tokens_and_object_order() {
         input: request.output,
         output: directory.path().join("compact"),
         limits: Limits::default(),
+        options: ConversionOptions::default(),
     };
     run(&second).unwrap();
     assert_eq!(fs::read_to_string(second.output).unwrap(), source);
