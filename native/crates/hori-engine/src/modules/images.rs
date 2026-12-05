@@ -174,7 +174,7 @@ impl From<std::io::Error> for ImageError {
     }
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct ImageLimits {
     pub max_input_bytes: u64,
     pub max_output_bytes: u64,
@@ -205,7 +205,7 @@ pub enum QualityPreset {
     Best,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct ImageOptions {
     pub quality: u8,
     pub preset: Option<QualityPreset>,
@@ -273,6 +273,7 @@ fn dimensions(w: u32, h: u32, l: &ImageLimits) -> Result<(), ImageError> {
     Ok(())
 }
 fn input_format(input: &[u8], l: &ImageLimits) -> Result<ImageFormat, ImageError> {
+    validate_limits(l)?;
     if input.is_empty() {
         return Err(ImageError::InvalidInput("Empty image".into()));
     }
@@ -329,11 +330,11 @@ fn svg_tree(input: &[u8]) -> Result<resvg::usvg::Tree, ImageError> {
     resvg::usvg::Tree::from_data(input, &resvg::usvg::Options::default())
         .map_err(|e| ImageError::InvalidInput(e.to_string()))
 }
-fn reader(
-    input: &[u8],
+fn reader<'a>(
+    input: &'a [u8],
     f: ImageFormat,
     l: &ImageLimits,
-) -> Result<image::ImageReader<Cursor<&[u8]>>, ImageError> {
+) -> Result<image::ImageReader<Cursor<&'a [u8]>>, ImageError> {
     let mut r = image::ImageReader::with_format(Cursor::new(input), f.codec()?);
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(l.max_dimension);
@@ -427,6 +428,7 @@ fn decode(
     Ok(img)
 }
 fn validate_options(o: &ImageOptions) -> Result<(), ImageError> {
+    validate_limits(&o.limits)?;
     if !(1..=100).contains(&o.quality)
         || ![0, 90, 180, 270].contains(&o.rotation)
         || o.width == Some(0)
@@ -660,6 +662,7 @@ where
 }
 /// Bounded reader convenience for file/SAF adapters. Does not assume a filename extension.
 pub fn read_bounded<R: Read>(reader: R, limits: &ImageLimits) -> Result<Vec<u8>, ImageError> {
+    validate_limits(limits)?;
     let mut bytes = Vec::new();
     reader
         .take(limits.max_input_bytes.saturating_add(1))
@@ -668,4 +671,18 @@ pub fn read_bounded<R: Read>(reader: R, limits: &ImageLimits) -> Result<Vec<u8>,
         return Err(limit("Input byte limit"));
     }
     Ok(bytes)
+}
+
+fn validate_limits(l: &ImageLimits) -> Result<(), ImageError> {
+    let max = ImageLimits::default();
+    if l.max_input_bytes == 0 || l.max_input_bytes > max.max_input_bytes
+        || l.max_output_bytes == 0 || l.max_output_bytes > max.max_output_bytes
+        || l.max_pixels == 0 || l.max_pixels > max.max_pixels
+        || l.max_dimension == 0 || l.max_dimension > max.max_dimension
+        || l.max_decode_bytes == 0 || l.max_decode_bytes > max.max_decode_bytes
+        || l.max_frames == 0 || l.max_frames > max.max_frames
+        || l.max_batch_items == 0 || l.max_batch_items > max.max_batch_items {
+        return Err(ImageError::InvalidOptions("Resource limits must be positive and cannot exceed engine defaults".into()));
+    }
+    Ok(())
 }
