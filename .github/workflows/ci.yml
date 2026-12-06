@@ -47,8 +47,10 @@ jobs:
           ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=160x120:rate=12 -f lavfi -i sine=frequency=440:sample_rate=48000 -t 2 -c:v mpeg4 -c:a aac -metadata title='???? ??' core/nativebridge/src/androidTest/assets/media-fixture.mp4
           ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=160x120:rate=12:duration=2 -itsoffset 0.25 -f lavfi -i sine=frequency=440:sample_rate=48000:duration=2 -c:v mpeg4 -bf 2 -c:a aac core/nativebridge/src/androidTest/assets/media-offset.mp4
           ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=320x240:rate=30:duration=30 -c:v mpeg4 -bf 0 core/nativebridge/src/androidTest/assets/media-long.mp4
-          ffmpeg -hide_banner -loglevel error -copyts -f lavfi -i testsrc2=size=160x120:rate=30000/1001:duration=2.002 -vf 'setpts=PTS+1.001/TB' -frames:v 60 -c:v mpeg4 -bf 0 -video_track_timescale 30000 core/nativebridge/src/androidTest/assets/media-timeline.mp4
-          ffprobe -v error -show_entries stream=start_time,duration,time_base,nb_frames -of json core/nativebridge/src/androidTest/assets/media-timeline.mp4
+          ffmpeg -hide_banner -loglevel error -copyts -f lavfi -i testsrc2=size=160x120:rate=30000/1001:duration=2.002 -vf 'setpts=PTS+30' -fps_mode passthrough -frames:v 60 -c:v mpeg4 -bf 0 -video_track_timescale 30000 -movie_timescale 30000 core/nativebridge/src/androidTest/assets/media-timeline.mp4
+          ffprobe -v error -show_entries stream=start_pts,duration_ts,start_time,duration,time_base,nb_frames -of json core/nativebridge/src/androidTest/assets/media-timeline.mp4 > /tmp/media-timeline.json
+          cat /tmp/media-timeline.json
+          python3 -c 'import json; s=json.load(open("/tmp/media-timeline.json"))["streams"][0]; assert s["time_base"] == "1/30000" and s["start_pts"] == 30030 and s["duration_ts"] == 60060 and s["nb_frames"] == "60", s'
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
         with:
           name: FFmpeg-source-and-relink-${{ github.sha }}

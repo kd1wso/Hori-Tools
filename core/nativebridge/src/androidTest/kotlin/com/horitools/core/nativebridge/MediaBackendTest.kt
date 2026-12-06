@@ -472,7 +472,8 @@ class MediaBackendTest {
         try {
             val input = videoFixture(dir, "media-timeline.mp4")
             val before = MediaBackend.newJob().use { it.inspect(input) }
-            assertTrue("Fixture must start after zero", before.streams.single().startUs > 900_000)
+            assertEquals("Fixture must retain the exact 30-source-tick offset", 1_001_000L,
+                before.streams.single().startUs)
             for (fps in listOf(30, 60, 17)) {
                 val output = File(dir, "timeline-$fps.mp4")
                 MediaBackend.newJob().use {
@@ -487,7 +488,15 @@ class MediaBackendTest {
                 }
                 // Fixture contains 60 frames at 30000/1001, lasting exactly 2.002 seconds.
                 val end = start + 2_002_000
-                assertTrue("Tail lost or extended", abs(times.last() + 1_000_000.0 / fps - end) < 1_000_000.0 / fps + 2)
+                // CFR includes every grid tick in [first source PTS, source end).
+                // Integer ceiling keeps this expectation independent of FFmpeg's rescaler.
+                val firstTick = (start * fps + 999_999) / 1_000_000
+                val stopTick = (end * fps + 999_999) / 1_000_000
+                val detail = "fps=$fps start=$start end=$end first=${times.first()} last=${times.last()} frames=${times.size}"
+                assertEquals("CFR frame count: $detail", stopTick - firstTick, times.size.toLong())
+                // MP4's default millisecond movie timescale can round the edit-list start.
+                assertEquals("First CFR tick: $detail", firstTick * 1_000_000.0 / fps, times.first().toDouble(), 1_000.0)
+                assertTrue("Tail lost or extended: $detail", abs(times.last() + 1_000_000.0 / fps - end) < 1_000_000.0 / fps + 2)
             }
         } finally { dir.deleteRecursively() }
     }
