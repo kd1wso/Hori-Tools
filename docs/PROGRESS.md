@@ -35,7 +35,7 @@ Code commit 75f14a0a6486982fe97122af378b03f6f8dbbd6d passed [full GitHub Actions
 
 Stages 4-5 now have a verified portable implementation milestone; the explicit format/fidelity gaps listed above remain open acceptance work. No claim of complete Stage 4/5 specification coverage or full device compatibility is made.
 
-## Stage 6-7 development evidence (not yet a verified milestone)
+## Stage 6-7 development history (superseded by the verified milestone below)
 
 The current work block is Stages 6-7 only. Main was integrated in merge commit 14de425ee0d8a1e3919c4abd12cbc9975119c9ac after direct comparison confirmed that every main Stage 3 change was already present; Stage 4-5 extensions were retained. PR #8 no longer has a merge conflict.
 
@@ -46,3 +46,13 @@ The initial shared FFmpeg backend was committed as 11434aa0704e2a7c1f581d866d427
 Baseline commit 192e43ab4198602b013be5bcad30cdc0662290fc completed [run 47558166423](https://github.com/kd1wso/Hori-Tools/actions/runs/47558166423) with **failure**. FFmpeg/media JNI builds for both ABIs, formatting, strict Clippy, all 53 Rust tests and both Rust JNI builds passed. Android instrumentation failed three MediaBackendTest cases at hard-link output publication (`Cannot publish output without overwriting`); Android assembly/lint/APK publication were skipped. This is not a successful Android milestone.
 
 The follow-up replaces media hard-link publication with atomic `renameat2(RENAME_NOREPLACE)` and adds typed MP4/MPEG-4 video settings, timestamp-driven CFR scaling/encoding, AAC packet copying and instrumentation regressions. New tests decode output tracks through Android MediaCodec to EOS and check dimensions, frame cadence/count, duration, A/V offsets, copied AAC bytes/timestamps, cancellation, malformed input and no-overwrite behavior. First follow-up commit 8e68fa3ddd5b0205cf4ce3a1de4693c592d7df37 passed native compilation and Rust checks in [run 47559926975](https://github.com/kd1wso/Hori-Tools/actions/runs/47559926975), but Android instrumentation finished with 13/15 passing: thumbnail creation returned `Invalid argument`, and the delayed-audio/B-frame test failed while decoding the original fixture using Android MediaCodec (before testing transcoding). The main resolution/FPS transcoding regression, video-only output, all audio encoder roundtrips, lossless FLAC, settings validation and no-overwrite/cancellation tests passed. Corrections require another full hosted run; no full-green milestone is claimed yet. Video acceptance is intentionally constrained (see MEDIA.md); stages 6–7 remain partial and stages 8+ are untouched.
+
+## Verified Stage 6-7 media UI and batch milestone
+
+Code commit `517fc85d87aaf39ffc094a482ebc50dcd195ed8b` passed [full hosted run 47639643417](https://github.com/kd1wso/Hori-Tools/actions/runs/47639643417) on 2026-12-06. Rust formatting, strict Clippy and all 53 Rust tests passed. Android API 35 x86_64 emulator reports confirm all 22 nativebridge instrumentation tests and all 3 app Compose tests passed, including nonzero-start fractional-rate video timing, batch processing, cancellation, output collision protection and inspection/remux UI access. These are 78 explicitly counted Rust and instrumentation tests; the separately successful Gradle unit-test task is not included in that count.
+
+FFmpeg/media JNI and Rust JNI built for ARM64 and x86_64. Android debug assembly, `testDebugUnitTest` and `lintDebug` passed. APK inspection confirmed `hori_jni`, `hori_media`, `avcodec`, `avformat`, `avutil`, `swresample` and `swscale` for both ABIs and the FFmpeg LGPL license asset. The run published `Hori-Tools-debug-517fc85d87aaf39ffc094a482ebc50dcd195ed8b`, Android test reports and FFmpeg source/relink artifacts.
+
+PR #9 had already merged before these remaining corrections were published in PR #10. The verified code fixes fixture generation (exact 1.001-second start, 2.002-second duration and 60 frames, checked with ffprobe), Compose lazy-list scrolling and SAF cleanup error feedback. This evidence update changes documentation only and skips duplicate CI; the tested code SHA remains the one above.
+
+This is a verified implementation milestone, not completion of the entire Stage 6-7 specification. Format/codec and workflow limitations in AUDIO.md and MEDIA.md remain applicable. Emulator evidence does not establish compatibility with every physical device. Stages 8+ remain outside this work block; no signed release or complete release pipeline is claimed.

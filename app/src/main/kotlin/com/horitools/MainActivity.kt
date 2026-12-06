@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.horitools.core.nativebridge.*
@@ -32,7 +33,7 @@ fun MediaScreen(model: MediaViewModel = viewModel()) {
         model.enqueue(it, model.selectedOptions, model.inspecting)
     }
     val export = rememberLauncherForActivityResult(MediaCreateDocument()) { model.export(it) }
-    LazyColumn(Modifier.safeDrawingPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(Modifier.testTag("media-list").safeDrawingPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Text("Hori Tools", style = MaterialTheme.typography.headlineLarge)
             Text("Audio and video", style = MaterialTheme.typography.titleLarge)

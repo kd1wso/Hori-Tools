@@ -80,10 +80,11 @@ class MediaViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 _notice.value = "Saved ${item.name}"
             } catch (e: Exception) {
-                withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
-                    try { android.provider.DocumentsContract.deleteDocument(resolver, uri) } catch (_: Exception) { }
+                val removed = withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+                    runCatching { android.provider.DocumentsContract.deleteDocument(resolver, uri) }.getOrDefault(false)
                 }
-                _notice.value = "Save failed: ${e.message}. The private converted result remains available to retry."
+                _notice.value = "Save failed: ${e.message}. The private converted result remains available to retry." +
+                    if (removed) " Incomplete destination removed." else " The document provider could not remove the incomplete destination; delete it before retrying."
             } finally { _exporting.value = false }
         }
     }

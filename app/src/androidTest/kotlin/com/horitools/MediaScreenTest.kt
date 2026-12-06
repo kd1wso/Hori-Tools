@@ -8,15 +8,21 @@ import org.junit.Test
 class MediaScreenTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
+    private fun reveal(text: String): SemanticsNodeInteraction {
+        compose.onNodeWithTag("media-list").performScrollToNode(hasText(text))
+        return compose.onNodeWithText(text)
+    }
+
     @Test fun mediaSettingsRequireExplicitLossyConsent() {
-        compose.onNodeWithText("Choose files and convert").performScrollTo().assertIsEnabled()
-        compose.onNodeWithText("Operation: Audio").performScrollTo().performClick()
+        reveal("Choose files and convert").assertIsEnabled()
+        reveal("Operation: Audio").performClick()
         compose.onNodeWithText("Video", useUnmergedTree = true).performClick()
-        compose.onNodeWithText("Choose files and convert").performScrollTo().assertIsNotEnabled()
-        compose.onNode(isToggleable()).performScrollTo().performClick()
-        compose.onNodeWithText("Choose files and convert").performScrollTo().assertIsEnabled()
-        compose.onNodeWithText("Frames per second (1–60)").performScrollTo().performTextReplacement("0")
-        compose.onNodeWithText("Choose files and convert").performScrollTo().assertIsNotEnabled()
+        reveal("Choose files and convert").assertIsNotEnabled()
+        compose.onNodeWithTag("media-list").performScrollToNode(isToggleable())
+        compose.onNode(isToggleable()).performClick()
+        reveal("Choose files and convert").assertIsEnabled()
+        reveal("Frames per second (1–60)").performTextReplacement("0")
+        reveal("Choose files and convert").assertIsNotEnabled()
     }
 
     @Test fun settingsAndPendingPickerSurviveRotation() {
@@ -34,14 +40,14 @@ class MediaScreenTest {
             org.junit.Assert.assertTrue(model.inspecting)
             org.junit.Assert.assertTrue(model.pickerPending)
         }
-        compose.onNodeWithText("Operation: Video").performScrollTo().assertExists()
+        reveal("Operation: Video").assertExists()
     }
 
     @Test fun inspectionAndRemuxAreAccessibleWithoutLossyConsent() {
-        compose.onNodeWithText("Inspect files").performScrollTo().assertIsEnabled()
-        compose.onNodeWithText("Operation: Audio").performScrollTo().performClick()
+        reveal("Inspect files").assertIsEnabled()
+        reveal("Operation: Audio").performClick()
         compose.onNodeWithText("Remux", useUnmergedTree = true).performClick()
         compose.onNodeWithText("Container: MKV").assertExists()
-        compose.onNodeWithText("Choose files and convert").performScrollTo().assertIsEnabled()
+        reveal("Choose files and convert").assertIsEnabled()
     }
 }
