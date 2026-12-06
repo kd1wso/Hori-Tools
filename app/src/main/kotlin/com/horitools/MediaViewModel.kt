@@ -3,6 +3,9 @@ package com.horitools
 import android.app.Application
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.horitools.core.nativebridge.*
@@ -21,8 +24,16 @@ class MediaViewModel(application: Application) : AndroidViewModel(application) {
     private val _exporting = MutableStateFlow(false)
     val exporting = _exporting.asStateFlow()
     var exportItem: MediaBatchItem? = null
+    var options by mutableStateOf(MediaOptions())
+    var selectedOptions = options
+    var inspecting = false
+    var pickerPending = false
+    private var admissionGeneration = 0
 
     fun enqueue(uris: List<Uri>, options: MediaOptions, inspect: Boolean = false) {
+        if (!pickerPending) { _notice.value = "File selection was interrupted. Please select files again."; return }
+        pickerPending = false
+        val generation = admissionGeneration
         val operation = if (inspect) MediaOperation.Inspect else when (options.mode) {
             "Audio" -> MediaOperation.Audio(options.audio())
             "Video" -> MediaOperation.Video(options.video())
@@ -36,18 +47,29 @@ class MediaViewModel(application: Application) : AndroidViewModel(application) {
                     val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
                         if (it.moveToFirst()) it.getString(0) else null
                     } ?: "media"
-                    queue.enqueue(name, operation) { resolver.openInputStream(uri) ?: error("Cannot open selected document") }
+                    withContext(Dispatchers.Main) {
+                        if (generation == admissionGeneration) {
+                            queue.enqueue(name, operation) { resolver.openInputStream(uri) ?: error("Cannot open selected document") }
+                        }
+                    }
                 } catch (e: Exception) { _notice.value = "Cannot add document: ${e.message}" }
             }
         }
     }
     fun cancel(id: String) = queue.cancel(id)
-    fun cancelAll() = queue.cancelAll()
+    fun cancelAll() { admissionGeneration++; queue.cancelAll() }
     fun export(uri: Uri?) {
         val item = exportItem
         exportItem = null
         val result = item?.result
-        if (uri == null || item == null || result == null) return
+        if (uri == null) return
+        if (item == null || result == null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                val removed = runCatching { android.provider.DocumentsContract.deleteDocument(getApplication<Application>().contentResolver, uri) }.getOrDefault(false)
+                _notice.value = if (removed) "Save interrupted; empty destination removed. Please convert again." else "Save interrupted. Please remove the empty destination document."
+            }
+            return
+        }
         _exporting.value = true
         viewModelScope.launch {
             val resolver = getApplication<Application>().contentResolver

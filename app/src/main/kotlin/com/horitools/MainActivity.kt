@@ -24,29 +24,27 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun MediaScreen(model: MediaViewModel = viewModel()) {
-    var options by remember { mutableStateOf(MediaOptions()) }
-    var selectedOptions by remember { mutableStateOf(options) }
-    var inspecting by remember { mutableStateOf(false) }
+    val options = model.options
     val batch by model.items.collectAsState()
     val notice by model.notice.collectAsState()
     val exporting by model.exporting.collectAsState()
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
-        model.enqueue(it, selectedOptions, inspecting)
+        model.enqueue(it, model.selectedOptions, model.inspecting)
     }
-    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { model.export(it) }
+    val export = rememberLauncherForActivityResult(MediaCreateDocument()) { model.export(it) }
     LazyColumn(Modifier.safeDrawingPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Text("Hori Tools", style = MaterialTheme.typography.headlineLarge)
             Text("Audio and video", style = MaterialTheme.typography.titleLarge)
             Text("Files are processed offline. Results stay in private temporary storage until saved. Keep this screen open during processing; leaving the app permanently clears temporary results.")
         }
-        item { MediaSettings(options) { options = it } }
+        item { MediaSettings(options) { model.options = it } }
         item {
             Button(enabled = options.validate() == null, onClick = {
-                selectedOptions = options; inspecting = false; picker.launch(arrayOf("audio/*", "video/*", "application/ogg"))
+                model.selectedOptions = options; model.inspecting = false; model.pickerPending = true; picker.launch(arrayOf("audio/*", "video/*", "application/ogg"))
             }) { Text("Choose files and convert") }
             OutlinedButton(onClick = {
-                selectedOptions = options; inspecting = true; picker.launch(arrayOf("*/*"))
+                model.selectedOptions = options; model.inspecting = true; model.pickerPending = true; picker.launch(arrayOf("*/*"))
             }) { Text("Inspect files") }
         }
         notice?.let { item { Text(it) } }
@@ -77,7 +75,7 @@ fun MediaScreen(model: MediaViewModel = viewModel()) {
                     if (item.state == MediaBatchState.SUCCEEDED && item.result != null) {
                         Button(enabled = !exporting, onClick = {
                             model.exportItem = item
-                            export.launch(item.name.substringBeforeLast('.', item.name) + "." + item.operation.outputExtension)
+                            export.launch(MediaExportRequest(item.name.substringBeforeLast('.', item.name) + "." + item.operation.outputExtension, item.operation.mimeType))
                         }) { Text("Save result") }
                     }
                 }
