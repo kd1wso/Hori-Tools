@@ -44,7 +44,7 @@ class MediaScreenTest {
     }
 
     @Test fun inspectionAndRemuxAreAccessibleWithoutLossyConsent() {
-        compose.onNodeWithText("Inspect files").performScrollTo().assertIsEnabled()
+        reveal("Inspect files").assertIsEnabled()
         reveal("Operation: Audio").performClick()
         compose.onNodeWithText("Remux", useUnmergedTree = true).performClick()
         compose.onNodeWithText("Container: MKV").assertExists()
