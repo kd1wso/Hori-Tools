@@ -10,6 +10,10 @@ import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
@@ -370,6 +374,159 @@ class MediaBackendTest {
                 val endOffset = audio.last() - (video.last() + 1_000_000 / fps)
                 assertTrue("Decoded end offset changed", abs(endOffset - originalEndOffset) <= 1_000_000 / fps + 30_000)
             }
+        } finally { dir.deleteRecursively() }
+    }
+
+    /** Wait for real packet processing AND flushed encoded data, never merely worker startup. */
+    private fun awaitEncoding(dir: File, output: File, job: MediaJob, done: CountDownLatch) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+        while (System.nanoTime() < deadline) {
+            val progress = job.progressPercent
+            val encodedBytes = dir.listFiles()!!.any {
+                it.name.startsWith(output.name + ".hori-") && it.length() > 32_768
+            }
+            if (progress in 1..95 && encodedBytes) {
+                assertEquals("Conversion finished before intervention", 1L, done.count)
+                assertFalse("Output published before intervention", output.exists())
+                return
+            }
+            if (done.await(2, TimeUnit.MILLISECONDS)) fail("Conversion ended before encoding was observed")
+        }
+        fail("No active encoding with flushed packets observed within 30 seconds")
+    }
+
+    @Test fun cancellationDuringVideoEncodingRemovesTemporaryAndAllowsRetry() {
+        val dir = directory()
+        try {
+            val input = videoFixture(dir, "media-long.mp4")
+            for (release in listOf(false, true)) {
+                val output = File(dir, "interrupted-$release.mp4")
+                val job = MediaBackend.newJob()
+                val done = CountDownLatch(1)
+                val failure = AtomicReference<Throwable?>()
+                val worker = thread(name = "jni-cancellation") {
+                    try {
+                        job.transcodeVideo(input, output, MediaBackend.VideoSettings(1920, 1080, 8_000_000, 60, true))
+                    } catch (error: Throwable) { failure.set(error) }
+                    finally { done.countDown() }
+                }
+                try {
+                    awaitEncoding(dir, output, job, done)
+                    if (release) job.close() else job.cancel()
+                    assertTrue("Native cancellation did not terminate", done.await(30, TimeUnit.SECONDS))
+                    assertTrue("Expected IOException, got ${failure.get()}", failure.get() is IOException)
+                    if (!release) assertTrue(job.progressPercent < 100)
+                    assertFalse(output.exists())
+                    assertFalse(dir.listFiles()!!.any { ".hori-" in it.name })
+                } finally {
+                    job.cancel()
+                    job.close()
+                    worker.join(30_000)
+                    assertFalse("JNI worker leaked", worker.isAlive)
+                }
+                // A fresh job can publish to the same destination after cleanup.
+                MediaBackend.newJob().use {
+                    it.transcodeVideo(videoFixture(dir), output,
+                        MediaBackend.VideoSettings(80, 60, 256_000, 12, true))
+                }
+                assertEquals(24, decodeAllTracks(output, 80, 60).single { it.mime.startsWith("video/") }.timestamps.size)
+            }
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun destinationCreatedDuringEncodingIsNeverOverwritten() {
+        val dir = directory()
+        val job = MediaBackend.newJob()
+        var worker: Thread? = null
+        try {
+            // Small output makes the full conversion bounded while still leaving time to race publication.
+            val input = videoFixture(dir, "media-long.mp4")
+            val output = File(dir, "raced.mp4")
+            val done = CountDownLatch(1)
+            val failure = AtomicReference<Throwable?>()
+            worker = thread(name = "jni-output-collision") {
+                try {
+                    job.transcodeVideo(input, output, MediaBackend.VideoSettings(640, 480, 2_000_000, 60, true))
+                } catch (error: Throwable) { failure.set(error) }
+                finally { done.countDown() }
+            }
+            awaitEncoding(dir, output, job, done)
+            assertTrue("Destination must still be free", output.createNewFile())
+            output.writeText("created while encoding")
+            assertTrue("Conversion did not finish", done.await(120, TimeUnit.SECONDS))
+            assertTrue("Expected publication failure, got ${failure.get()}", failure.get() is IOException)
+            assertEquals("created while encoding", output.readText())
+            assertTrue(job.progressPercent < 100)
+            assertFalse(dir.listFiles()!!.any { ".hori-" in it.name })
+        } finally {
+            job.cancel()
+            job.close()
+            worker?.join(30_000)
+            assertFalse("JNI worker leaked", worker?.isAlive == true)
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun fractionalRateAndNonzeroStartKeepCfrBoundaries() {
+        val dir = directory()
+        try {
+            val input = videoFixture(dir, "media-timeline.mp4")
+            val before = MediaBackend.newJob().use { it.inspect(input) }
+            assertTrue("Fixture must start after zero", before.streams.single().startUs > 900_000)
+            for (fps in listOf(30, 60, 17)) {
+                val output = File(dir, "timeline-$fps.mp4")
+                MediaBackend.newJob().use {
+                    it.transcodeVideo(input, output, MediaBackend.VideoSettings(80, 60, 256_000, fps, true))
+                }
+                val times = decodeAllTracks(output, 80, 60).single().timestamps
+                val start = before.streams.single().startUs
+                assertTrue("Start was rebased or rounded backwards", times.first() >= start - 2)
+                assertTrue("Start rounding exceeded a frame", times.first() - start < 1_000_000.0 / fps + 2)
+                times.zipWithNext().forEach { (a, b) ->
+                    assertEquals(1_000_000.0 / fps, (b - a).toDouble(), 2.0)
+                }
+                // Fixture contains 60 frames at 30000/1001, lasting exactly 2.002 seconds.
+                val end = start + 2_002_000
+                assertTrue("Tail lost or extended", abs(times.last() + 1_000_000.0 / fps - end) < 1_000_000.0 / fps + 2)
+            }
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun emptyCorruptAndUnsupportedInputsFailWithoutArtifacts() {
+        val dir = directory()
+        try {
+            val valid = videoFixture(dir)
+            val empty = File(dir, "empty.mp4").apply { writeBytes(byteArrayOf()) }
+            val corrupt = File(dir, "truncated.mp4").apply { writeBytes(valid.readBytes().copyOf(64)) }
+            val unsupported = File(dir, "unsupported.txt").apply { writeText("not a media container") }
+            for (input in listOf(empty, corrupt, unsupported)) {
+                MediaBackend.newJob().use { assertThrows(IOException::class.java) { it.inspect(input) } }
+                val output = File(dir, "rejected-${input.name}")
+                MediaBackend.newJob().use { job ->
+                    assertThrows(IOException::class.java) {
+                        job.transcodeVideo(input, output, MediaBackend.VideoSettings(80, 60, acceptLossy = true))
+                    }
+                }
+                assertFalse(output.exists())
+            }
+            // A valid recognized input with an incompatible target must fail in JNI too.
+            val output = File(dir, "unsupported.webm")
+            MediaBackend.newJob().use { job ->
+                assertThrows(IOException::class.java) { job.remux(valid, output, MediaBackend.Container.WEBM) }
+            }
+            assertFalse(output.exists())
+            val headerOnly = wave(dir).apply {
+                val header = readBytes().copyOf(44)
+                ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN).putInt(4, 36).putInt(40, 0)
+                writeBytes(header)
+            }
+            MediaBackend.newJob().use { job ->
+                assertThrows(IOException::class.java) {
+                    job.convertAudio(headerOnly, File(dir, "empty.flac"), MediaBackend.AudioSettings(MediaBackend.AudioFormat.FLAC))
+                }
+            }
+            assertFalse(File(dir, "empty.flac").exists())
+            assertFalse(dir.listFiles()!!.any { ".hori-" in it.name })
         } finally { dir.deleteRecursively() }
     }
 
